@@ -186,6 +186,37 @@ describe("ProjectList", () => {
     })
   })
 
+  describe("domains", () => {
+    /*
+     * Reached from here and not from the editor's toolbar. A domain belongs
+     * to the project rather than to any one page, and this is the only
+     * screen that is about projects.
+     */
+    it("asks for the domains of the project whose menu was used", async () => {
+      const user = userEvent.setup()
+
+      answer = { ok: true, payload: { domains: [] } }
+      render(<ProjectList email="someone@example.test" projects={PROJECTS} />)
+
+      await user.click(screen.getByRole("button", { name: "Actions for Black Friday" }))
+      await user.click(screen.getByRole("menuitem", { name: "Domains" }))
+
+      expect(await screen.findByText("Domains for Black Friday")).toBeInTheDocument()
+      await waitFor(() => {
+        expect(calls).toEqual([
+          { url: "/api/projects/two/domains", method: "GET", body: undefined },
+        ])
+      })
+    })
+
+    it("asks for nothing until the menu is used", async () => {
+      render(<ProjectList email="someone@example.test" projects={PROJECTS} />)
+
+      // Two projects on screen is two lists nobody asked to see.
+      expect(calls).toHaveLength(0)
+    })
+  })
+
   describe("deleting", () => {
     async function openTheDialog(user: ReturnType<typeof userEvent.setup>): Promise<void> {
       await user.click(screen.getByRole("button", { name: "Actions for Spring Sale" }))

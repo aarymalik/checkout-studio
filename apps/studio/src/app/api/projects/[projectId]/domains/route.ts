@@ -1,4 +1,4 @@
-import { addDomain, authenticate, listDomains, route } from "@checkout-studio/api"
+import { addDomain, authenticate, listDomains, recordFor, route } from "@checkout-studio/api"
 import { Errors } from "@checkout-studio/utils"
 import { z } from "zod"
 
@@ -28,9 +28,17 @@ export const GET = route(
     authenticate,
     rateLimit: { scope: "domains.list", limit: 600, windowSeconds: 60 * 60 },
   },
-  async ({ params, userId }) => ({
-    domains: await listDomains({ userId, projectId: projectOf(params) }),
-  }),
+  async ({ params, userId }) => {
+    const domains = await listDomains({ userId, projectId: projectOf(params) })
+
+    /*
+     * Each one carries the record it needs, the same as a freshly added
+     * domain does. What makes a TXT value ours is two prefixes that live
+     * in one function, and a panel rebuilding the string from a token
+     * would be a second copy of them to keep in step.
+     */
+    return { domains: domains.map((domain) => ({ ...domain, record: recordFor(domain) })) }
+  },
 )
 
 export const POST = route(

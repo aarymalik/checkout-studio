@@ -18,6 +18,7 @@ import {
 } from "@checkout-studio/ui"
 import { post, send } from "@/lib/api-client"
 import { Logo } from "@/components/brand/Logo"
+import { DomainsDialog } from "@/studio/domains/DomainsDialog"
 
 /**
  * The projects somebody owns.
@@ -52,6 +53,13 @@ export function ProjectList({
   const [renaming, setRenaming] = useState<ProjectSummary | null>(null)
   const [deleting, setDeleting] = useState<ProjectSummary | null>(null)
   const [undoable, setUndoable] = useState<ProjectSummary | null>(null)
+  /*
+   * Opened from here rather than from inside the editor. A domain belongs
+   * to the project and not to any one page, and this is the only screen
+   * that is about projects — the toolbar's menu would put a project-wide
+   * setting beside controls that act on the page in front of you.
+   */
+  const [domainsFor, setDomainsFor] = useState<ProjectSummary | null>(null)
 
   function refresh(): void {
     startTransition(() => {
@@ -203,6 +211,9 @@ export function ProjectList({
                 </DropdownMenuTrigger>
                 <DropdownMenuContent>
                   <DropdownMenuItem onSelect={() => setRenaming(project)}>Rename</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setDomainsFor(project)}>
+                    Domains
+                  </DropdownMenuItem>
                   <DropdownMenuItem destructive onSelect={() => setDeleting(project)}>
                     Delete
                   </DropdownMenuItem>
@@ -238,6 +249,17 @@ export function ProjectList({
           if (renaming !== null) void rename(renaming, name)
         }}
       />
+
+      {domainsFor !== null && (
+        <DomainsDialog
+          projectId={domainsFor.id}
+          projectName={domainsFor.name}
+          open
+          onOpenChange={(next) => {
+            if (!next) setDomainsFor(null)
+          }}
+        />
+      )}
 
       <Dialog
         open={deleting !== null}

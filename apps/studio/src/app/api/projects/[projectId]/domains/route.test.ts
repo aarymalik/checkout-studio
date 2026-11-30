@@ -98,6 +98,25 @@ describe("listing them", () => {
     expect(body.data?.["domains"]).toHaveLength(1)
   })
 
+  it("carries the record each one needs", async () => {
+    listDomains.mockResolvedValue([STORED])
+
+    const body = await envelope(await GET(get(), PARAMS))
+    const [first] = body.data?.["domains"] as readonly { record: { name: string } }[]
+
+    /*
+     * A panel showing a domain that is still waiting has to show the record
+     * to create, and the prefixes that make a value ours live in one
+     * function — so the list carries what `recordFor` produced rather than
+     * leaving a browser to rebuild it from the token.
+     */
+    expect(first?.record).toMatchObject({
+      type: "TXT",
+      name: "_checkout-studio.pay.example.com",
+      value: "checkout-studio-verification=tok_1",
+    })
+  })
+
   it("asks for the project in the path, not whatever the caller owns", async () => {
     await GET(get(), PARAMS)
 
