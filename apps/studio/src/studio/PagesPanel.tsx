@@ -2,7 +2,17 @@
 
 import { useRouter } from "next/navigation"
 import { useEffect, useState, useTransition } from "react"
-import { Code2, Copy, FileText, History, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react"
+import {
+  Code2,
+  Copy,
+  FileText,
+  History,
+  Link2,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Trash2,
+} from "lucide-react"
 import {
   Alert,
   Button,
@@ -24,6 +34,7 @@ import { post, send } from "@/lib/api-client"
 
 import { EmbedDialog } from "./embed/EmbedDialog"
 import { HistoryDialog } from "./history/HistoryDialog"
+import { PreviewDialog } from "./preview/PreviewDialog"
 
 /**
  * The Pages panel.
@@ -68,6 +79,7 @@ export function PagesPanel({
   const [deleting, setDeleting] = useState<PageSummary | null>(null)
   const [embedding, setEmbedding] = useState<PageSummary | null>(null)
   const [viewingHistory, setViewingHistory] = useState<PageSummary | null>(null)
+  const [sharing, setSharing] = useState<PageSummary | null>(null)
 
   function refresh(): void {
     startTransition(() => {
@@ -173,6 +185,9 @@ export function PagesPanel({
                   >
                     Duplicate
                   </DropdownMenuItem>
+                  <DropdownMenuItem icon={<Link2 />} onSelect={() => setSharing(page)}>
+                    Share a preview
+                  </DropdownMenuItem>
                   <DropdownMenuItem icon={<History />} onSelect={() => setViewingHistory(page)}>
                     History
                   </DropdownMenuItem>
@@ -231,6 +246,18 @@ export function PagesPanel({
           })
         }}
       />
+
+      {sharing !== null && (
+        <PreviewDialog
+          key={sharing.id}
+          pageId={sharing.id}
+          pageTitle={sharing.title}
+          open
+          onOpenChange={(next) => {
+            if (!next) setSharing(null)
+          }}
+        />
+      )}
 
       {viewingHistory !== null && (
         <HistoryDialog
