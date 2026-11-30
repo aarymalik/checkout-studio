@@ -111,6 +111,20 @@ export { listTemplates, templateQuery } from "./services/templates/library"
 export { publishPage } from "./services/publishing/publish"
 export type { PublishInput, PublishOutcome } from "./services/publishing/publish"
 export {
+  addDomain,
+  listDomains,
+  recordFor,
+  removeDomain,
+  verifyDomain,
+} from "./services/publishing/domains"
+export type {
+  DnsRecord,
+  DomainAddition,
+  DomainVerification,
+  TxtResolver,
+} from "./services/publishing/domains"
+
+export {
   issuePreview,
   listPreviews,
   redeemPreview,

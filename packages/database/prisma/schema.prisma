@@ -396,6 +396,15 @@ model Domain {
   projectId String
 
   hostname  String    @unique
+
+  /// What a merchant puts in DNS to prove the domain is theirs.
+  ///
+  /// A TXT record rather than a CNAME, because an apex domain cannot carry
+  /// a CNAME and ownership is a different question from where traffic
+  /// goes. Generated when the domain is added and checked on every
+  /// verification, so a record removed later stops verifying.
+  verificationToken String
+
   verified  Boolean   @default(false)
   sslStatus SslStatus @default(pending)
   isPrimary Boolean   @default(false)

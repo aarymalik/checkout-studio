@@ -163,7 +163,15 @@ export async function publish(
   })
 
   await prisma.domain.create({
-    data: { projectId: project.id, hostname, verified: true, isPrimary: true },
+    data: {
+      projectId: project.id,
+      hostname,
+      // Verified outright: these tests are about rendering, and the DNS
+      // check has its own tests where it is decided.
+      verified: true,
+      verificationToken: `e2e-${stamp}`,
+      isPrimary: true,
+    },
   })
 
   const asset = options.picture === true ? await picture(project.id, stamp) : null
