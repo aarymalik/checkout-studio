@@ -92,6 +92,31 @@ function follow(
 }
 
 /**
+ * What a theme path is actually worth, references followed.
+ *
+ * `readToken` answers with what is stored, which may be `{colors.primary}`.
+ * That is the right answer for the CSS compiler, because it emits a `var()`
+ * and lets the cascade do the following. Anything handing a theme value to
+ * somewhere CSS does not reach — the Stripe Appearance API is the first —
+ * needs the literal at the end of the chain instead.
+ *
+ * Undefined when the chain cannot be followed: a path that names nothing, a
+ * reference that circles, or one deeper than `MAX_REFERENCE_DEPTH`. Those are
+ * the same three cases `referenceProblems` reports, found by the same walk, so
+ * the two cannot disagree about what resolves.
+ */
+export function resolveToken(theme: CheckoutTheme, path: string): string | number | undefined {
+  const raw = readToken(theme, path)
+
+  if (raw === undefined) return undefined
+  if (typeof raw === "number" || !isTokenReference(raw)) return raw
+
+  const result = follow(theme, tokenPath(raw) as string)
+
+  return result.ok ? readToken(theme, result.target) : undefined
+}
+
+/**
  * Every reference in the theme that cannot be followed.
  *
  * Run before the tree is rendered, not during it, which is what

@@ -111,6 +111,7 @@ export type { SlotProblem, SlotResolution } from "./styles/slot"
 export {
   MAX_REFERENCE_DEPTH,
   referenceProblems,
+  resolveToken,
   resolveDeclarations,
   resolveValue,
 } from "./styles/tokens"
