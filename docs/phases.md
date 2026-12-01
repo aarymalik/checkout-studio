@@ -226,7 +226,7 @@ These apply to **every** phase, in addition to its specific criteria.
 | 10    | Form System                     | In Review    | 9          |
 | 11    | Checkout Components             | In Review    | 10         |
 | 12    | Property Inspector              | In Review    | 11         |
-| 13    | Stripe Integration              | In Review    | 11         |
+| 13    | Stripe Integration              | In Progress  | 11         |
 | 14    | Asset Management                | In Review    | 8, 12      |
 | 15    | Templates                       | In Progress  | 13, 14     |
 | 16    | Publishing                      | In Progress  | 6, 13, 14  |
@@ -246,12 +246,38 @@ Update the Status column as phases progress. This table is the single source of 
 step is finished and the gate is green over it, and the exit criteria have not
 been signed off one by one. Six phases sat at "Not Started" or "In Progress"
 while being built and depended on, which is the failure mode the success
-criteria name — "the progress tracker always reflects reality" — so they are
-moved to where they actually are rather than to where they are going.
+criteria name — "the progress tracker always reflects reality" — so they were
+moved to where they actually are rather than to where they are going. Five of
+the six belonged there. The sixth was Phase 13, and moving it was a guess at a
+phase nobody had read: see below.
 
-**In Progress** on 15 and 16 is the same correction made again, and it is the
-same mistake: both were built against while the table said nothing had begun.
-What is actually done, so the next person does not have to read the git log —
+**In Progress** on 13, 15 and 16 is the same correction made again, and it is
+the same mistake in both directions: 15 and 16 were built against while the
+table said nothing had begun, and 13 was marked In Review — every step
+finished — while it had not been started. What is actually done, so the next
+person does not have to read the git log —
+
+Phase 13 has its data model and nothing that talks to Stripe. The tables are
+there from Phase 2 — `StripeConnection`, `Customer`, `CheckoutSession`, `Order`,
+`OrderItem`, `Coupon`, `CouponRedemption`, `WebhookEvent` — and `Order` carries
+the unique constraint on `stripePaymentIntentId` that step 16 asks for. Above
+them there is nothing: no `stripe` dependency in any workspace, no
+`packages/api/src/services/stripe`, no repository for any of those tables, and
+no route that creates an intent or receives a webhook.
+
+Of the twenty-one steps, step 3 is done — the minor-unit arithmetic in
+`plugins/checkout/src/checkout/money.ts`, which asks `Intl` for a currency's
+exponent rather than keeping a table — and step 16 is done in the schema. The
+rest of what mentions Stripe is groundwork from other phases: secret-key
+validation in `packages/utils/src/validation/stripe.ts`, key redaction in the
+logger and in the export, and the CSP allowance for `js.stripe.com`.
+
+Step 9 in particular has not been started, so `checkout.payment-element` does
+not exist. The type is referenced by name in
+`plugins/core-embed/src/validators.ts`, in `packages/schema`'s theme slots and
+in `docs/component-library.md`, and the checkout plugin ships nine components
+without it. Anything that has to find a Payment Element on a page currently
+finds nothing, correctly.
 
 Phase 15 has the portability pipeline, the symbol storage and the template
 library's service, routes and install path. It does not have the library UI
@@ -259,14 +285,27 @@ library's service, routes and install path. It does not have the library UI
 serialized and checksummed as JSON, and the archive format is waiting on a
 decision about which library reads it.
 
-Phase 16 has step 10 whole: the embed script, the `embed/[id]` route, the
-origin allowlist behind it and the security model in
-[rfcs/0002](./rfcs/0002-embed-security-model.md). Publishing itself — the
-validation, the revision, the transaction, preview tokens, version history,
-rollback and custom domains — is not started. A published page today is rows
-written directly, which is why the renderer's end-to-end fixtures write them.
+Phase 16 has steps 1 to 8, 10 and 11: pre-publish validation, the theme
+snapshot, immutable revisions, the publish transaction, preview tokens, the
+version history panel, named snapshots, rollback and restore, the embed script
+and route with the security model in
+[rfcs/0002](./rfcs/0002-embed-security-model.md), and unpublish. Step 9 has its
+domain half — adding a hostname, the TXT record, verification, the panel — and
+not its SSL half: `sslStatus` reaches `pending` and issuing a certificate is the
+hosting platform's API, left as a seam rather than as a call that cannot be made.
 
-Neither phase may reach **In Test** until every step above is finished, which
+Two things in Phase 16's scope are not steps and are blocked rather than
+pending. The Stripe readiness gate and "disconnecting Stripe unpublishes pages
+containing a Payment Element" both name a component that does not exist, so
+neither can be built, and neither can be honestly tested against a placeholder.
+They wait on Phase 13 step 9.
+
+Step 4's cache invalidation is a no-op today, and deliberately: nothing caches a
+published page. Every renderer route that serves one is `force-dynamic` and
+reads the revision per request, so there is no entry to forget. When a cache
+goes in front of them, the invalidation belongs in the publish transaction.
+
+No phase above may reach **In Test** until every step in it is finished, which
 is what the lifecycle means by partial implementation being the common way a
 phase gets falsely marked complete.
 
@@ -3087,8 +3126,9 @@ node scripts/verify-no-card-data.mjs
 ✓ Reconciliation detects a deliberately orphaned charge
 ✓ Stripe.js is deferred and excluded from the first-party bundle
 ✓ Full E2E checkout passes in Stripe test mode, including 3DS and decline
-  (run against a published revision seeded directly into the test database —
-   the Phase 6 published route serves it; the publishing UI arrives in Phase 16)
+  (run against a page published through the publishing pipeline, which Phase 16
+   delivered ahead of this phase — seeding a revision directly was the
+   workaround for its absence and is no longer the honest path)
 ```
 
 ---
