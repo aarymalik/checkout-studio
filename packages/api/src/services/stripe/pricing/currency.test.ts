@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { chargeGranularity, roundToCharge } from "./currency"
 
@@ -14,10 +14,6 @@ import { chargeGranularity, roundToCharge } from "./currency"
  * The three-decimal and ISK rules are the ones a reader is most likely to
  * doubt, so each has a case naming the amount in words.
  */
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
 
 describe("chargeGranularity", () => {
   it("charges two-decimal currencies to the minor unit", () => {
@@ -47,6 +43,11 @@ describe("chargeGranularity", () => {
   })
 
   it("treats HUF and TWD as ordinary, because their special case is payouts", () => {
+    /*
+     * HUF is the case that proves this table is not the storage one. It is
+     * stored ×100 like ISK, and unlike ISK every one of those units can be
+     * charged, so it belongs in that table and not in this one.
+     */
     expect(chargeGranularity("HUF")).toBe(1)
     expect(chargeGranularity("TWD")).toBe(1)
   })
@@ -60,20 +61,6 @@ describe("chargeGranularity", () => {
 
   it("gives an unknown but well-formed code ISO's own default", () => {
     expect(chargeGranularity("ZZZ")).toBe(1)
-  })
-
-  it("falls back to two decimals if a runtime ever resolves none", () => {
-    /*
-     * `maximumFractionDigits` is optional in the type and present in every
-     * engine, so the fallback cannot be reached by passing a currency. It is
-     * reached here to pin what it answers, because the wrong answer for a
-     * two-decimal currency is a hundredfold overcharge.
-     */
-    vi.spyOn(Intl.NumberFormat.prototype, "resolvedOptions").mockReturnValue(
-      {} as Intl.ResolvedNumberFormatOptions,
-    )
-
-    expect(chargeGranularity("USD")).toBe(1)
   })
 
   it("refuses a code it cannot read rather than assuming two decimals", () => {

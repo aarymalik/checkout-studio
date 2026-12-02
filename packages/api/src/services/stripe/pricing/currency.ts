@@ -26,25 +26,27 @@
  *
  * ## Where the numbers come from
  *
- * ISO 4217 gives the exponent, and `Intl.NumberFormat` ships that data in
- * every runtime we deploy to — the same reasoning the checkout plugin's
- * money.ts sets out for display. Asking it is smaller than a table of 135
- * currencies and right about the ones this product has never seen.
+ * How many minor units make a major one is `minorUnitsPerMajor`, in
+ * `@checkout-studio/utils`, which is also what the checkout plugin formats
+ * with. One module asks `Intl` and one module holds Stripe's departures from
+ * ISO 4217, so a price that is charged and the same price on a screen cannot
+ * disagree about what their integer means.
  *
- * Stripe departs from ISO in two places, so those are a table. It is a table
- * of *disagreements*, which is short and stays short, rather than a table of
- * currencies, which is long and goes stale:
+ * The table below is a *second* Stripe fact and not a copy of that one, which
+ * is worth saying because two of its three rows look identical. Storage and
+ * granularity are different questions, and HUF is where they come apart:
  *
- * - **ISK** — "ISK transitioned to a zero-decimal currency, but backward
- *   compatibility requires you to represent it as a two-decimal value, where
- *   the decimal amount is always `00`. [...] You can't charge fractions of
- *   ISK." ISO now says nought decimals; Stripe wants ×100.
- * - **UGX** — the same sentence, for the same reason.
+ * ```
+ *        stored as   chargeable in   because
+ * ISK    ×100        100s            "You can't charge fractions of ISK"
+ * UGX    ×100        100s            the same sentence, for UGX
+ * HUF    ×100        1s              charges are ordinary two-decimal ones
+ * ```
  *
- * HUF and TWD are in Stripe's special-case table too, but only for payouts:
- * both charge as ordinary two-decimal currencies, and a payout is not a thing
- * this module is asked about. They are named here so that the next person to
- * read that table does not think they were missed.
+ * So HUF is an override there and not an exception here. TWD is in Stripe's
+ * special-case table as well, for payouts alone, and needs nothing in either
+ * place; it is named so the next person to read that table does not think it
+ * was missed.
  *
  * ## A caveat worth writing down
  *
@@ -61,7 +63,9 @@
  * rounding step rather than a rejected charge.
  */
 
-/** Currencies Stripe writes differently from ISO 4217. The value is granularity. */
+import { minorUnitsPerMajor } from "@checkout-studio/utils"
+
+/** Currencies Stripe will not take every integer of. The value is the step. */
 const STRIPE_EXCEPTIONS = new Map<string, number>([
   ["ISK", 100],
   ["UGX", 100],
@@ -73,33 +77,8 @@ const THREE_DECIMAL_GRANULARITY = 10
 /** Every other currency: each minor unit is chargeable on its own. */
 const SINGLE_MINOR_UNIT = 1
 
-const THREE_DECIMALS = 3
-
-/**
- * ISO 4217's exponent for a currency.
- *
- * A code `Intl` cannot parse throws a `RangeError`, and this lets it. The
- * checkout plugin's `formatMoney` catches the same throw and degrades to
- * showing the raw amount, which is the right answer when the job is to put
- * words on a screen. Here the job is to decide what to charge somebody, and a
- * code we cannot read must not quietly become two decimal places: that is how
- * a customer is billed a hundred times the price.
- *
- * A well-formed but unknown code does not throw. `ZZZ` resolves to two
- * decimals, which is ISO 4217's own default.
- */
-function isoExponent(currency: string): number {
-  const { maximumFractionDigits } = new Intl.NumberFormat("en", {
-    style: "currency",
-    currency,
-  }).resolvedOptions()
-
-  /*
-   * Optional in the type, because a plain number format need not resolve one.
-   * A currency format always does, and two is the right fallback regardless.
-   */
-  return maximumFractionDigits ?? 2
-}
+/** A thousand minor units to the major one is what "three-decimal" means. */
+const THREE_DECIMAL_UNITS = 1000
 
 /**
  * The smallest amount, in minor units, that Stripe will accept for a currency.
@@ -113,7 +92,9 @@ export function chargeGranularity(currency: string): number {
   const exception = STRIPE_EXCEPTIONS.get(code)
   if (exception !== undefined) return exception
 
-  return isoExponent(code) === THREE_DECIMALS ? THREE_DECIMAL_GRANULARITY : SINGLE_MINOR_UNIT
+  return minorUnitsPerMajor(code) === THREE_DECIMAL_UNITS
+    ? THREE_DECIMAL_GRANULARITY
+    : SINGLE_MINOR_UNIT
 }
 
 /**
