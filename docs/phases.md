@@ -261,14 +261,29 @@ Phase 13 has its data model and nothing that talks to Stripe. The tables are
 there from Phase 2 — `StripeConnection`, `Customer`, `CheckoutSession`, `Order`,
 `OrderItem`, `Coupon`, `CouponRedemption`, `WebhookEvent` — and `Order` carries
 the unique constraint on `stripePaymentIntentId` that step 16 asks for. Above
-them there is nothing: no `stripe` dependency in any workspace, no
-`packages/api/src/services/stripe`, no repository for any of those tables, and
-no route that creates an intent or receives a webhook.
+them there is almost nothing: no `stripe` dependency in any workspace, no
+repository for any of those tables, and no route that creates an intent or
+receives a webhook. `packages/api/src/services/stripe` holds one file, below.
 
-Of the twenty-one steps, step 3 is done — the minor-unit arithmetic in
-`plugins/checkout/src/checkout/money.ts`, which asks `Intl` for a currency's
-exponent rather than keeping a table — and step 16 is done in the schema. The
-rest of what mentions Stripe is groundwork from other phases: secret-key
+Of the twenty-one steps, steps 3 and 16 are done, and 16 is done in the schema.
+Step 3 is in two halves. `plugins/checkout/src/checkout/money.ts` formats an
+amount for a reader; `packages/api/src/services/stripe/pricing/currency.ts`
+decides what the server may charge, as the granularity the pricing engine
+rounds to — one minor unit for most currencies, ten for the three-decimal ones
+because Stripe settles them at two, and a hundred for ISK and UGX because
+neither takes a fraction. Both ask `Intl` for a currency's exponent rather than
+keeping a table of 135 currencies; the server half adds a short table of the
+places Stripe departs from ISO 4217.
+
+Those departures are a live bug in the display half, found while writing the
+other one. An amount is stored as the integer Stripe will be sent, so ISK, UGX
+and HUF are stored times a hundred, while `Intl` gives all three an exponent of
+nought — and `formatMoney` divides by it, so a price in any of the three is
+shown a hundred times too large. Nothing charges yet, so nothing is mispriced;
+the fix wants the exponent in a package both a plugin and the server can reach,
+because a plugin may not import `api`.
+
+The rest of what mentions Stripe is groundwork from other phases: secret-key
 validation in `packages/utils/src/validation/stripe.ts`, key redaction in the
 logger and in the export, and the CSP allowance for `js.stripe.com`.
 
