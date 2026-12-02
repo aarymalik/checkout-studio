@@ -161,6 +161,15 @@ describe("every currency class", () => {
     ["JPY", 1999, "JP¥1,999"],
     // Three of them, which no two-decimal assumption survives.
     ["BHD", 1999, "BHD 1.999"],
+    /*
+     * ISO gives these three an exponent of nought and Stripe does not, so an
+     * amount is stored ×100 and used to render a hundred times too large.
+     * What is written has no decimal part either way: a króna has none, and
+     * the forint has had none in circulation since 1999.
+     */
+    ["ISK", 500, "ISK 5"],
+    ["UGX", 500, "UGX 5"],
+    ["HUF", 1000, "HUF 10"],
   ])("formats %s", (currency, amount, expected) => {
     expect(formatted(amount, currency)).toBe(expected)
   })

@@ -275,13 +275,16 @@ neither takes a fraction. Both ask `Intl` for a currency's exponent rather than
 keeping a table of 135 currencies; the server half adds a short table of the
 places Stripe departs from ISO 4217.
 
-Those departures are a live bug in the display half, found while writing the
-other one. An amount is stored as the integer Stripe will be sent, so ISK, UGX
-and HUF are stored times a hundred, while `Intl` gives all three an exponent of
-nought — and `formatMoney` divides by it, so a price in any of the three is
-shown a hundred times too large. Nothing charges yet, so nothing is mispriced;
-the fix wants the exponent in a package both a plugin and the server can reach,
-because a plugin may not import `api`.
+That table is now `minorUnitsPerMajor` in `packages/utils`, which both halves
+read. It began as two: the display half asked `Intl` directly, so ISK, UGX and
+HUF — stored times a hundred because that is the integer Stripe is sent, while
+`Intl` gives all three an exponent of nought — rendered a hundred times too
+large. Nothing charged yet, so nothing was mispriced. It is one definition now
+because `utils` is below both a plugin and the server, and a plugin may not
+import `api`.
+
+Storage and granularity stay two separate facts, and HUF is why: it is stored
+×100 like ISK, and unlike ISK every one of those units can be charged.
 
 The rest of what mentions Stripe is groundwork from other phases: secret-key
 validation in `packages/utils/src/validation/stripe.ts`, key redaction in the

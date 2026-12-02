@@ -1,5 +1,5 @@
 /**
- * Amounts, as they are carried and as they are shown.
+ * Amounts, as they are shown.
  *
  * ## Minor units, always integers
  *
@@ -10,33 +10,29 @@
  * the server, so the only arithmetic here is the division that makes 1999 into
  * "£19.99".
  *
- * ## The exponent comes from the platform
+ * ## How many make one is not this module's business
  *
- * Most currencies have two decimal places. The yen has none — ¥1999 is one
- * thousand nine hundred and ninety-nine yen, not ¥19.99 — and the Bahraini
- * dinar has three. A table of exceptions is a table that is wrong about a
- * currency nobody tested.
+ * It used to be, and it was wrong about three currencies. `Intl` is asked for
+ * a currency's exponent, which is ISO 4217's, and the amount we hold is the
+ * integer Stripe will be sent — and for ISK, UGX and HUF those two disagree.
+ * Every price in any of the three rendered a hundred times too large.
  *
- * `Intl.NumberFormat` already knows, because it ships with the data every
- * browser and runtime has. Asking it is both smaller than a table and right
- * about currencies this product has never seen.
+ * `minorUnitsPerMajor` is the one place that knows, shared with the pricing
+ * engine that produces these amounts, so that a formatter and a charge can
+ * never again hold different opinions about what an integer means.
+ *
+ * The number of decimal places to *write* is still `Intl`'s to choose, and is
+ * not always the same figure: ISK is stored ×100 and written with none,
+ * because a króna has no fractional part. Dividing and then letting `Intl`
+ * format gets both right without either having to know about the other.
+ *
+ * One consequence is worth knowing before it is reported as a bug. A forint
+ * price of 1999 is charged as 19.99 and written as "HUF 20", because Stripe
+ * will take fractional forint and Hungary has not circulated one since 1999.
+ * The place to refuse that price is where a merchant types it, not here.
  */
 
-/** How many minor units make one major unit of this currency. */
-function minorUnitsPerMajor(currency: string): number {
-  /*
-   * `maximumFractionDigits` is optional in the type, because the resolved
-   * options of a plain number format need not carry one. A currency format
-   * always does — but "always" from a type's point of view is two, which is
-   * the right answer for every currency this falls back for.
-   */
-  const { maximumFractionDigits } = new Intl.NumberFormat("en", {
-    style: "currency",
-    currency,
-  }).resolvedOptions()
-
-  return 10 ** (maximumFractionDigits ?? 2)
-}
+import { minorUnitsPerMajor } from "@checkout-studio/utils"
 
 export interface MoneyOptions {
   /** The reader's locale. The server decides the amount; this decides the words. */
@@ -49,7 +45,8 @@ export interface MoneyOptions {
  * A code `Intl` cannot parse at all — not three letters — throws a
  * `RangeError`, which would take a checkout down over a typo. It falls back to
  * the code and the raw amount: visibly wrong, and legible enough that somebody
- * can see what happened.
+ * can see what happened. Nothing is being charged here, which is why degrading
+ * is the right answer; the pricing engine lets the same throw through.
  *
  * A code that is well formed but unknown does **not** throw. `ZZZ` formats
  * with two decimal places, which is ISO 4217's own default and the right
