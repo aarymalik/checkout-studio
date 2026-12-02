@@ -234,7 +234,12 @@ describe("the rules", () => {
     const rules = toStripeAppearance(defaultTheme).rules ?? {}
 
     expect(rules[".Input"]).toEqual({ borderColor: defaultTheme.colors.border })
-    expect(rules[".Input:focus"]?.["boxShadow"]).toContain(defaultTheme.colors.focusRing)
+    /*
+     * The whole shadow, not just the colour in it. A ring whose width came
+     * out as `0` or `30px` would still contain the right colour, and the
+     * width is the part no theme token can check.
+     */
+    expect(rules[".Input:focus"]?.["boxShadow"]).toBe(`0 0 0 3px ${defaultTheme.colors.focusRing}`)
     expect(rules[".Label"]).toEqual({ color: defaultTheme.colors.foregroundMuted })
   })
 

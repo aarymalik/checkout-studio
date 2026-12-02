@@ -63,6 +63,17 @@ const VARIABLES = {
  */
 const SPACING_DIVISOR = 2
 
+/**
+ * How wide a ring Stripe draws around a focused field.
+ *
+ * Not a theme token, because the checkout theme has none to take: focus
+ * styling on our own elements is whatever a user sets on the node, and there
+ * is no node of ours inside the iframe. The width is a property of Stripe's
+ * field; the colour beside it is the merchant's.
+ */
+// design-system-ignore: a ring drawn inside somebody else's iframe, where no token of ours reaches.
+const FOCUS_RING_WIDTH = "3px"
+
 function isDark(scheme: ColorScheme): boolean {
   return scheme === "dark"
 }
@@ -186,7 +197,7 @@ export function toStripeAppearance(
       ...(border === undefined ? {} : { ".Input": { borderColor: border } }),
       ...(focusRing === undefined
         ? {}
-        : { ".Input:focus": { boxShadow: `0 0 0 3px ${focusRing}` } }),
+        : { ".Input:focus": { boxShadow: `0 0 0 ${FOCUS_RING_WIDTH} ${focusRing}` } }),
       ...(muted === undefined ? {} : { ".Label": { color: muted } }),
     },
   }
