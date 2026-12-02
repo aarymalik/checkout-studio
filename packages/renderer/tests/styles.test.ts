@@ -24,6 +24,7 @@ import {
 import {
   MAX_REFERENCE_DEPTH,
   referenceProblems,
+  resolveToken,
   resolveDeclarations,
   resolveValue,
 } from "../src/styles/tokens"
@@ -148,6 +149,74 @@ describe("resolving one value", () => {
       ok: true,
       value: "var(--ck-radius-md)",
     })
+  })
+})
+
+describe("resolving a token to its literal", () => {
+  it("answers with a value that is already one", () => {
+    expect(resolveToken(theme, "colors.primary")).toBe(theme.colors.primary)
+  })
+
+  it("follows a reference instead of answering with the brace", () => {
+    const aliased = { ...theme, colors: { ...theme.colors, surface: "{colors.background}" } }
+
+    /*
+     * The difference from `readToken`, and the reason this exists: the CSS
+     * compiler wants the reference, because it emits a `var()` and lets the
+     * cascade follow it. Anywhere CSS does not reach wants the literal.
+     */
+    expect(resolveToken(aliased, "colors.surface")).toBe(theme.colors.background)
+  })
+
+  it("follows a chain to its end", () => {
+    const aliased = {
+      ...theme,
+      colors: {
+        ...theme.colors,
+        custom: { a: "{colors.custom.b}", b: "{colors.primary}" },
+      },
+    }
+
+    expect(resolveToken(aliased, "colors.custom.a")).toBe(theme.colors.primary)
+  })
+
+  it("keeps a number a number", () => {
+    // `spacing.base` is 8, not "8" — the caller divides it.
+    expect(resolveToken(theme, "spacing.base")).toBe(theme.spacing.base)
+  })
+
+  it("gives up on a cycle rather than following it forever", () => {
+    const circular = {
+      ...theme,
+      colors: {
+        ...theme.colors,
+        custom: { a: "{colors.custom.b}", b: "{colors.custom.a}" },
+      },
+    }
+
+    expect(resolveToken(circular, "colors.custom.a")).toBeUndefined()
+  })
+
+  it("gives up on a reference to nothing", () => {
+    const broken = { ...theme, radius: { ...theme.radius, lg: "{spacing.99}" } }
+
+    expect(resolveToken(broken, "radius.lg")).toBeUndefined()
+  })
+
+  it("gives up on a path that names nothing", () => {
+    expect(resolveToken(theme, "colors.nowhere")).toBeUndefined()
+  })
+
+  it("agrees with referenceProblems about what resolves", () => {
+    const broken = { ...theme, radius: { ...theme.radius, lg: "{spacing.99}" } }
+
+    /*
+     * The same walk answers both, which is the point of building this on
+     * `follow` rather than beside it: a value this resolves and that reports
+     * as a problem would be two opinions about one theme.
+     */
+    expect(referenceProblems(broken)).toHaveLength(1)
+    expect(resolveToken(broken, "radius.lg")).toBeUndefined()
   })
 })
 
