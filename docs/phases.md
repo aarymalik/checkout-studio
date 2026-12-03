@@ -278,10 +278,31 @@ places Stripe departs from ISO 4217.
 Step 4 has begun and is the one step worth describing in parts, because it is
 five things in a row. `pricing/lines.ts` is the first: it looks up each node a
 cart names in the revision the renderer served, takes the merchant's price
-from it, multiplies by the quantity and sums. Coupons, shipping, tax and the
-assembled total are not written. Nothing rounds yet either — every amount so
-far is an integer times an integer, and the spec's single rounding belongs on
-the total, which is the last part's to produce.
+from it, multiplies by the quantity and sums. `pricing/discount.ts` is the
+second: given a coupon that has already been found, it decides whether this
+cart may use it and for how much. Shipping, tax and the assembled total are
+not written.
+
+Two things about the discount are worth knowing before the next part. A
+percent coupon's `value` is in hundredths of a per cent — 1000 is ten per
+cent — which is the convention a price already uses and is now written beside
+the column in `schema.prisma`, because a dashboard storing 10 for ten per cent
+would discount a hundredth of what it promised and nothing would fail. And it
+rounds to a whole minor unit but deliberately not to what the currency will
+accept: the total is the thing being charged, so `roundToCharge` belongs to
+the part that assembles it, and a component rounded to a granularity as well
+would be the same rounding applied twice.
+
+Looking a coupon up is not written either. `applyCoupon` is given the record
+and the count of held and redeemed rows, which is what keeps every rule in it
+checkable against a plain object; the repository and the hold at intent
+creation are step 7's.
+
+One thing is knowingly worse than it should be. A coupon refused for not
+meeting its minimum does not say what the minimum is, because saying it means
+formatting money on the server and the one formatter this product has is in
+the checkout plugin, which `packages/api` may not import. Either a shared
+formatter or a field on `QuoteProblem` fixes it.
 
 The shapes it produces are in `packages/types/src/checkout.ts` rather than
 beside either side of them. The checkout plugin renders a quote and this

@@ -660,8 +660,12 @@ model Coupon {
   id        String @id @default(cuid())
   projectId String
 
-  code  String
-  type  CouponType
+  code String
+  type CouponType
+
+  /// Hundredths. A fixed coupon's value is minor units, so 1999 is GBP 19.99;
+  /// a percent coupon's is hundredths of a per cent, so 1000 is ten per cent.
+  /// Storing 10 for ten per cent would discount a hundredth of what it says.
   value Int
 
   currency         String?

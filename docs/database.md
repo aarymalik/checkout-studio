@@ -565,7 +565,7 @@ Fields:
 - projectId
 - code (unique per project, case-insensitive)
 - type (`percent` · `fixed`)
-- value
+- value (hundredths: 1999 is a fixed GBP 19.99, 1000 is ten per cent)
 - currency (fixed-amount coupons only)
 - minimumAmount
 - appliesToNodeIds (empty = whole order)
