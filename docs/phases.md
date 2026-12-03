@@ -280,8 +280,9 @@ five things in a row. `pricing/lines.ts` is the first: it looks up each node a
 cart names in the revision the renderer served, takes the merchant's price
 from it, multiplies by the quantity and sums. `pricing/discount.ts` is the
 second: given a coupon that has already been found, it decides whether this
-cart may use it and for how much. Shipping, tax and the assembled total are
-not written.
+cart may use it and for how much. `pricing/totals.ts` is the last: it adds the
+components up and is the only place that says what will be charged. Shipping
+and tax are not written, and cannot be until the question below is answered.
 
 Two things about the discount are worth knowing before the next part. A
 percent coupon's `value` is in hundredths of a per cent — 1000 is ten per
@@ -297,6 +298,27 @@ Looking a coupon up is not written either. `applyCoupon` is given the record
 and the count of held and redeemed rows, which is what keeps every rule in it
 checkable against a plain object; the repository and the hold at intent
 creation are step 7's.
+
+**Shipping and tax have nowhere to be configured, and that is a decision
+nobody has made.** stripe-integration.md says tax is "merchant-configured flat
+or per-region rates, stored in the schema" and says nothing at all about where
+shipping methods come from; `pageSettings` in `packages/schema` has neither,
+there is no table for either in Prisma, and the Shipping Selector authors no
+methods on purpose — "a merchant control that listed them would be a control
+that sets a price". `Order.shipping` and `Order.tax` are what was charged, not
+what was configured. So those two parts of step 4 are blocked rather than
+pending, and the choice is between page settings that travel inside the
+published revision and project-level tables that do not.
+
+One thing about the total is worth knowing. It is rounded with
+`roundToCharge` and the components are not, so for the three-decimal
+currencies and ISK the column can be out by less than one chargeable step —
+a merchant can author a BHD price of 1995, which is 1.995 dinar and not a
+figure Stripe will settle. The lines sum to the subtotal and the total is
+chargeable; those two and "the components sum to the total" cannot all hold
+while an unchargeable price is publishable. The place to close it is step 12's
+pre-publish validation, which should refuse such a price rather than have the
+quote round it behind the merchant's back.
 
 One thing is knowingly worse than it should be. A coupon refused for not
 meeting its minimum does not say what the minimum is, because saying it means
