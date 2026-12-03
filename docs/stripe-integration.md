@@ -389,6 +389,13 @@ Note what the browser is never asked to do: compute a price, assert a success, o
 
 Every amount is computed on the server, from the published schema, every time.
 
+The shapes below live in `packages/types/src/checkout.ts`. They are a wire
+contract, and the two sides of it — `packages/api/src/services/stripe/pricing`,
+which produces a quote, and the checkout plugin, which renders one — sit in the
+same layer and may not import each other. Writing them down on both sides would
+be two contracts that agree until somebody edits one, so both read the copy
+below them. `QuoteRequest` is the exception and belongs to the route.
+
 ```ts
 export interface QuoteRequest {
   /** Which published page. */

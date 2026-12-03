@@ -14,111 +14,28 @@
  * be finished and checked before a single Stripe call exists, and it is why
  * this phase can be reviewed on its own.
  *
- * ## Inputs go up, amounts come down
+ * ## The shapes themselves are not ours
  *
- * A request carries *selections* — which products, how many, which coupon code
- * somebody typed. It never carries an amount. A browser that could send a
- * total is a browser that can choose one.
+ * They are the wire contract, and they live in `@checkout-studio/types` so
+ * that the pricing engine producing them and the components rendering them
+ * read one definition. They are re-exported here because this is where the
+ * rest of the plugin already looks for them, and because what a component
+ * needs to know is that its data comes from the seam.
  */
 
-export interface CartItem {
-  /** The node that put this in the cart, which is how the server prices it. */
-  nodeId: string
-  quantity: number
-}
+export type {
+  CartItem,
+  Quote,
+  QuoteLineItem,
+  QuoteLineKind,
+  QuoteNotice,
+  QuoteProblem,
+  QuoteResult,
+  Selections,
+  ShippingMethod,
+} from "@checkout-studio/types"
 
-export interface Selections {
-  items: readonly CartItem[]
-  /** The node ids of accepted order bumps. */
-  bumps: readonly string[]
-  couponCode?: string
-  shippingMethodId?: string
-}
-
-export type QuoteLineKind = "product" | "bump" | "shipping" | "discount" | "tax"
-
-export interface QuoteLineItem {
-  nodeId: string
-  kind: QuoteLineKind
-  label: string
-  quantity: number
-  /** Minor units. See money.ts. */
-  unitAmount: number
-  amount: number
-}
-
-/**
- * A way of getting the order to somebody, and what it costs.
- *
- * ## Why this is on the quote and not in a merchant's props
- *
- * A Shipping Selector has to offer choices with prices against them, and a
- * price a component holds is a price the browser could change. What is
- * available depends on the cart and the address as well — a method that fits
- * one order does not fit the next — so it cannot be decided when the page is
- * built, only when the cart is priced.
- *
- * This extends the Quote in docs/stripe-integration.md, which describes the
- * shipping *total* but never what the customer chose it from. Recorded there.
- */
-export interface ShippingMethod {
-  id: string
-  label: string
-  /** Minor units. See money.ts. */
-  amount: number
-  /** "Arrives Tuesday", or whatever else is worth knowing. */
-  description?: string
-}
-
-/** Something the customer should see, which does not stop them paying. */
-export interface QuoteNotice {
-  code: string
-  message: string
-}
-
-export interface Quote {
-  quoteId: string
-  /** Signed by the server, so it cannot be altered between quote and payment. */
-  signature: string
-  expiresAt: string
-
-  currency: string
-  lineItems: readonly QuoteLineItem[]
-
-  subtotal: number
-  discount: number
-  shipping: number
-  tax: number
-  total: number
-
-  /**
-   * What the customer may choose between, when the server offers a choice.
-   *
-   * Absent rather than empty when there is nothing to choose — a page with no
-   * shipping at all should not have to carry an empty list to say so.
-   */
-  shippingMethods?: readonly ShippingMethod[]
-  /**
-   * Which method this quote was priced with.
-   *
-   * The server's answer rather than the browser's: a selector that marked a
-   * method chosen because somebody clicked it would show a choice that the
-   * total beside it had not been told about yet.
-   */
-  shippingMethodId?: string
-
-  notices: readonly QuoteNotice[]
-}
-
-/** Why a quote could not be produced, in words a customer can read. */
-export interface QuoteProblem {
-  code: "unavailable" | "coupon-rejected" | "expired" | "unknown"
-  message: string
-  /** Which coupon was refused, when that is what happened. */
-  couponCode?: string
-}
-
-export type QuoteResult = { ok: true; quote: Quote } | { ok: false; problem: QuoteProblem }
+import type { QuoteResult, Selections } from "@checkout-studio/types"
 
 export interface CheckoutDataSource {
   /**
