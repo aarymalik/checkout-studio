@@ -275,6 +275,19 @@ neither takes a fraction. Both ask `Intl` for a currency's exponent rather than
 keeping a table of 135 currencies; the server half adds a short table of the
 places Stripe departs from ISO 4217.
 
+Step 4 has begun and is the one step worth describing in parts, because it is
+five things in a row. `pricing/lines.ts` is the first: it looks up each node a
+cart names in the revision the renderer served, takes the merchant's price
+from it, multiplies by the quantity and sums. Coupons, shipping, tax and the
+assembled total are not written. Nothing rounds yet either — every amount so
+far is an integer times an integer, and the spec's single rounding belongs on
+the total, which is the last part's to produce.
+
+The shapes it produces are in `packages/types/src/checkout.ts` rather than
+beside either side of them. The checkout plugin renders a quote and this
+produces one, and the two sit in the same layer and may not import each other,
+so a contract written down twice would be two contracts.
+
 That table is now `minorUnitsPerMajor` in `packages/utils`, which both halves
 read. It began as two: the display half asked `Intl` directly, so ISK, UGX and
 HUF — stored times a hundred because that is the integer Stripe is sent, while
