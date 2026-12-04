@@ -280,9 +280,21 @@ five things in a row. `pricing/lines.ts` is the first: it looks up each node a
 cart names in the revision the renderer served, takes the merchant's price
 from it, multiplies by the quantity and sums. `pricing/discount.ts` is the
 second: given a coupon that has already been found, it decides whether this
-cart may use it and for how much. `pricing/totals.ts` is the last: it adds the
+cart may use it and for how much. `pricing/tax.ts` is the third, now that
+there is a rate to read. `pricing/totals.ts` is the last: it adds the
 components up and is the only place that says what will be charged. Shipping
-and tax are not written, and cannot be until the question below is answered.
+is the one part still unwritten.
+
+Tax is two sums rather than one with a sign flipped. Added to a price it is
+`base × rate ÷ scale`; already inside one it is `base × rate ÷ (scale +
+rate)`, so twenty per cent of a tax-inclusive £120 is £20 and not £24. Using
+the first where the second belongs overstates the tax on every order without
+any total failing to add up, which is why `inclusive` is a required field
+rather than one with a default. What is taxed is the subtotal less the
+discount, plus the shipping. There is no tax line item: one rate is one
+figure, the quote already carries it as `tax`, and the Tax Summary renders
+that when it finds no lines of its own — `kind: "tax"` lines are for per-rate
+breakdowns, which arrive with per-region rates.
 
 Two things about the discount are worth knowing before the next part. A
 percent coupon's `value` is in hundredths of a per cent — 1000 is ten per
