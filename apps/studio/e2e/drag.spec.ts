@@ -6,6 +6,15 @@ import { createAccount, removeAccount, signedInCookies, type Account } from "./s
 import { startDrag } from "./support/drag"
 import { waitForHydration } from "./support/hydration"
 import { createPage } from "./support/page"
+/*
+ * The module rather than the package. This process runs with
+ * `--conditions=react-server` so that it can import the repositories, and the
+ * editor's entry point reaches React's client exports, which that condition
+ * removes. `autoscroll.ts` imports two types and nothing else, so it is safe
+ * to read on its own — and reading it is the point: the band the product
+ * pans in and the band these tests keep out of cannot drift apart.
+ */
+import { EDGE_ZONE } from "../../../packages/editor/src/canvas/autoscroll"
 
 /**
  * Dragging, in a browser.
@@ -30,7 +39,31 @@ import { createPage } from "./support/page"
  *
  * So: aim at the canvas region's horizontal centre, and use a node's own box
  * only for the vertical.
+ *
+ * ## The same trap, on the other axis
+ *
+ * That fix was half of one. The vertical kept picking nodes up 24px below
+ * their own top edge, and the first node on a page starts at the canvas's top
+ * edge — so the grip was 24px into the same 64px band, and the canvas panned
+ * downwards instead of sideways. Under load it drifted 14px before the
+ * pointer moved on, which put the pointer back over the node being dragged;
+ * nothing can be dropped relative to itself, so no drop resolved, and the
+ * indicator this file asserts was never going to appear. It failed on
+ * `develop` after #226 having flaked for weeks before that.
+ *
+ * Measured rather than guessed: with the grip 24px from the canvas edge the
+ * pan reached 14.39px and the indicator never appeared; moved clear of the
+ * band, under the same throttling, the pan stayed at zero and the indicator
+ * appeared at once.
+ *
+ * So a node is taken hold of by `grip`, which works out a point clear of the
+ * band, and `aim` refuses a point inside it rather than flaking there. Both
+ * read `EDGE_ZONE` from the editor, so the band and the tests avoiding it
+ * cannot drift apart.
  */
+
+/** Space between the auto-scroll band and where a pointer may rest. */
+const CLEARANCE = 16
 
 let account: Account
 let session: Cookie[]
@@ -75,20 +108,78 @@ async function open(context: BrowserContext, page: Page): Promise<void> {
   await expect(page.locator(".ck-hero_e2e")).toBeVisible()
 }
 
-/** Somewhere safe to put the pointer: central across, and on this node down. */
-async function aim(page: Page, selector: string, offsetY = 0): Promise<{ x: number; y: number }> {
+async function boxes(
+  page: Page,
+  selector: string,
+): Promise<{
+  node: { x: number; y: number; width: number; height: number }
+  canvas: { x: number; y: number; width: number; height: number }
+}> {
   const node = await page.locator(selector).boundingBox()
   const canvas = await page.getByRole("main", { name: "Canvas" }).boundingBox()
 
   if (node === null || canvas === null) throw new Error(`${selector} has no box.`)
 
-  return { x: canvas.x + canvas.width / 2, y: node.y + offsetY }
+  return { node, canvas }
+}
+
+/**
+ * Somewhere safe to put the pointer: central across, and on this node down.
+ *
+ * Refuses a point inside the auto-scroll band. A test that rested a pointer
+ * there would be asking the canvas to pan and then asserting against
+ * coordinates measured before it did, which does not fail — it flakes, on
+ * whichever machine is slow enough that afternoon.
+ */
+async function aim(page: Page, selector: string, offsetY = 0): Promise<{ x: number; y: number }> {
+  const { node, canvas } = await boxes(page, selector)
+  const point = { x: canvas.x + canvas.width / 2, y: node.y + offsetY }
+
+  const fromTop = point.y - canvas.y
+  const fromBottom = canvas.y + canvas.height - point.y
+
+  if (fromTop < EDGE_ZONE || fromBottom < EDGE_ZONE) {
+    throw new Error(
+      `${selector} at +${String(offsetY)} is ${String(Math.min(fromTop, fromBottom))}px from the ` +
+        `canvas edge, inside its ${String(EDGE_ZONE)}px auto-scroll band. Aim further in.`,
+    )
+  }
+
+  return point
+}
+
+/**
+ * Where to take hold of a node, which is not the same question as where to
+ * drop one.
+ *
+ * A drop has to land on a particular band of a particular node, so `aim` takes
+ * an offset and the caller means it. A grip only has to be somewhere on the
+ * node that the pointer can rest without the canvas moving, so this works one
+ * out: the node's middle, pushed clear of the band if the node begins inside
+ * it, which the first node on a page always does.
+ */
+async function grip(page: Page, selector: string): Promise<{ x: number; y: number }> {
+  const { node, canvas } = await boxes(page, selector)
+
+  const lowest = canvas.y + EDGE_ZONE + CLEARANCE
+  const highest = canvas.y + canvas.height - EDGE_ZONE - CLEARANCE
+  const y = Math.min(Math.max(node.y + node.height / 2, lowest), highest)
+
+  if (y < node.y || y > node.y + node.height) {
+    throw new Error(
+      `${selector} has no point clear of the canvas's ${String(EDGE_ZONE)}px auto-scroll band: ` +
+        `it spans ${String(node.y)} to ${String(node.y + node.height)} and the band ends at ` +
+        `${String(lowest)}.`,
+    )
+  }
+
+  return { x: canvas.x + canvas.width / 2, y }
 }
 
 test("shows the preview while a node is in the hand, and not after", async ({ context, page }) => {
   await open(context, page)
 
-  const from = await aim(page, ".ck-hero_e2e", 24)
+  const from = await grip(page, ".ck-hero_e2e")
   const preview = page.locator("[data-drag-preview]")
 
   await expect(preview).toHaveCount(0)
@@ -114,7 +205,7 @@ test("changes the cursor while something is being carried", async ({ context, pa
   await open(context, page)
 
   const surface = page.locator("main#shell-canvas > div").first()
-  const from = await aim(page, ".ck-hero_e2e", 24)
+  const from = await grip(page, ".ck-hero_e2e")
 
   await expect(surface).toHaveCSS("cursor", "default")
 
@@ -137,7 +228,7 @@ test("changes the cursor while something is being carried", async ({ context, pa
 test("shows where it would land before the pointer is released", async ({ context, page }) => {
   await open(context, page)
 
-  const from = await aim(page, ".ck-hero_e2e", 24)
+  const from = await grip(page, ".ck-hero_e2e")
   // Six pixels inside Footer's top edge: the band that means "before it".
   const onto = await aim(page, ".ck-footer_e2e", 6)
 
@@ -161,7 +252,7 @@ test("shows where it would land before the pointer is released", async ({ contex
 test("moves a node into another container, as one undo step", async ({ context, page }) => {
   await open(context, page)
 
-  const from = await aim(page, ".ck-hero_e2e", 24)
+  const from = await grip(page, ".ck-hero_e2e")
   const footer = await page.locator(".ck-footer_e2e").boundingBox()
 
   if (footer === null) throw new Error("Footer has no box.")
@@ -205,7 +296,7 @@ test("picks a node up with the keyboard and announces where it would land", asyn
 }) => {
   await open(context, page)
 
-  const from = await aim(page, ".ck-hero_e2e", 24)
+  const from = await grip(page, ".ck-hero_e2e")
 
   await page.mouse.click(from.x, from.y)
 
