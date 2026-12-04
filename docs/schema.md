@@ -528,6 +528,12 @@ immutable, so a published rate cannot move.
 }
 ```
 
+`freeOver` is measured against the subtotal less any discount — what the
+customer is actually spending — so a coupon cannot buy free delivery. Meeting
+it frees every method rather than the cheapest, and keeps the method the
+customer chose rather than offering a different one; one threshold cannot say
+"free standard, express still £9.99".
+
 Amounts are minor units, as everywhere else. A tax rate is hundredths of a per
 cent, so `2000` is twenty per cent — the convention a percent coupon's value
 already uses. `inclusive` says whether the authored prices already contain the
