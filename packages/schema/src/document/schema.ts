@@ -253,12 +253,20 @@ export const shippingSettings = z
       }),
     /**
      * Spend this much and delivery costs nothing. Minor units, measured
-     * against the subtotal.
+     * against the subtotal **less any discount** — what the customer is
+     * actually spending. Measured before the discount, a coupon would buy
+     * free delivery: a merchant offering "20% off" and "free over fifty
+     * pounds" did not mean to give away the postage on a £60 order reduced
+     * to £40.
      *
-     * A rule about the cart rather than about a method, which is why it is not
-     * simply a method priced at nothing: "free over fifty pounds" has to make
-     * the method the customer already chose free, not offer them a different
-     * one.
+     * A rule about the cart rather than about a method, which is why it is
+     * not simply a method priced at nothing: it makes the delivery the
+     * customer already chose free, keeping its name and its place in the
+     * list, rather than offering them a different one.
+     *
+     * Meeting it frees every method rather than the cheapest. One threshold
+     * cannot say "free standard, express still £9.99" — that wants a rule per
+     * method, which these settings do not have.
      */
     freeOver: z.number().int().positive().max(100_000_000).optional(),
   })

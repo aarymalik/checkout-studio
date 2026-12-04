@@ -281,9 +281,23 @@ cart names in the revision the renderer served, takes the merchant's price
 from it, multiplies by the quantity and sums. `pricing/discount.ts` is the
 second: given a coupon that has already been found, it decides whether this
 cart may use it and for how much. `pricing/tax.ts` is the third, now that
-there is a rate to read. `pricing/totals.ts` is the last: it adds the
-components up and is the only place that says what will be charged. Shipping
-is the one part still unwritten.
+there is a rate to read. `pricing/shipping.ts` is the fourth, and
+`pricing/totals.ts` the last: it adds the components up and is the only place
+that says what will be charged. All five parts of step 4 are written. What
+remains of the step is the orchestrator that runs them in order and the
+repository that finds a coupon by code.
+
+Shipping is the one part that produces something to choose from rather than
+only a figure, and three of its decisions are not in any spec. Nothing chosen
+costs nothing, rather than quietly selecting the cheapest so the total looks
+finished — that bills somebody for a choice they never made. A method id the
+page does not offer is ignored rather than refused, unlike an unknown node in
+a cart, because nothing is wrong with the cart and it cannot be used to pay
+less. And `freeOver` is measured against the subtotal less the discount, so a
+coupon cannot buy free delivery; meeting it frees every method, because one
+threshold cannot say "free standard, express still £9.99". The second and
+third of those correct what `settings.shipping`'s own comment said when it
+landed.
 
 Tax is two sums rather than one with a sign flipped. Added to a price it is
 `base × rate ÷ scale`; already inside one it is `base × rate ÷ (scale +
