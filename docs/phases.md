@@ -299,16 +299,27 @@ and the count of held and redeemed rows, which is what keeps every rule in it
 checkable against a plain object; the repository and the hold at intent
 creation are step 7's.
 
-**Shipping and tax have nowhere to be configured, and that is a decision
-nobody has made.** stripe-integration.md says tax is "merchant-configured flat
-or per-region rates, stored in the schema" and says nothing at all about where
-shipping methods come from; `pageSettings` in `packages/schema` has neither,
-there is no table for either in Prisma, and the Shipping Selector authors no
-methods on purpose — "a merchant control that listed them would be a control
-that sets a price". `Order.shipping` and `Order.tax` are what was charged, not
-what was configured. So those two parts of step 4 are blocked rather than
-pending, and the choice is between page settings that travel inside the
-published revision and project-level tables that do not.
+Shipping and tax had nowhere to be configured, which was a decision nobody had
+made: stripe-integration.md says tax is "merchant-configured flat or per-region
+rates, stored in the schema" and says nothing at all about where shipping
+methods come from, and the Shipping Selector authors none on purpose — "a
+merchant control that listed them would be a control that sets a price".
+`Order.shipping` and `Order.tax` are what was charged, not what was configured.
+
+They are now `settings.shipping` and `settings.tax` in `packages/schema`,
+rather than project-level tables. The reason is immutability: pricing runs
+against the revision the renderer served and a quote is signed over its
+`revisionId`, so a rate that could move between a quote and the intent it
+becomes would make the recomputation at intent creation disagree with the
+signed quote and raise `PAYMENT_AMOUNT_MISMATCH` — a safeguard against
+tampering firing on ordinary admin work. A published revision cannot move.
+
+A tax rate is in hundredths of a per cent, as a percent coupon's value is, and
+`inclusive` is required rather than assumed because guessing it charges every
+customer the rate too much or too little. Rates are flat only: per-region
+needs a quote request that carries an address, and one that varied by region
+could not otherwise be chosen. Both settings are optional, so every document
+written before them is still valid and no migration is needed.
 
 One thing about the total is worth knowing. It is rounded with
 `roundToCharge` and the components are not, so for the three-decimal

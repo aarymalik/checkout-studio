@@ -23,11 +23,14 @@ export type { AssetRendition, RenditionFormat, RenditionSize } from "./asset/ren
 export {
   BREAKPOINTS,
   COLOR_MODES,
+  RATE_SCALE,
   STATES,
   UNSUPPORTED_TYPE,
   checkoutSchema,
   colorMode,
   node as nodeSchema,
+  shippingSettings,
+  taxSettings,
   typeId,
 } from "./document/schema"
 export type {
@@ -42,9 +45,12 @@ export type {
   PageSettings,
   PropValue,
   ResponsiveStyles,
+  ShippingMethodSetting,
+  ShippingSettings,
   StateStyles,
   StyleProperties,
   StyleState,
+  TaxSettings,
   ThemeReference,
   TrackingIntegration,
   VariableDefinition,
