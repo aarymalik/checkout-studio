@@ -212,6 +212,96 @@ export const trackingIntegration = z
  * legitimate thing to want: a checkout embedded in a light host page should
  * not invert because the visitor's operating system is dark.
  */
+/**
+ * A way of getting the order to somebody, as the merchant configured it.
+ *
+ * ## Why this is a setting and not a component's props
+ *
+ * The Shipping Selector authors nothing — "a merchant control that listed
+ * them would be a control that sets a price", as its registration puts it.
+ * The methods a customer chooses between come down with the quote, and the
+ * server works them out from here.
+ *
+ * Here rather than a table, because pricing runs against the revision the
+ * renderer served and a quote is signed over its `revisionId`. Rates that
+ * could move between a quote and the intent it becomes would make the
+ * recomputation at intent creation disagree with the signed quote and raise
+ * `PAYMENT_AMOUNT_MISMATCH`, which error-handling.md calls `critical`. A
+ * safeguard against tampering would start firing on ordinary admin work.
+ * Published settings cannot move: a revision is immutable.
+ */
+export const shippingMethod = z
+  .object({
+    /** Stable across edits: a quote names the method it was priced with. */
+    id: z.string().min(1).max(64),
+    label: z.string().min(1).max(120),
+    /** Minor units, like every other amount. */
+    amount: z.number().int().nonnegative().max(100_000_000),
+    /** "Arrives Tuesday", or whatever else is worth knowing. */
+    description: z.string().max(200).optional(),
+  })
+  .strict()
+
+export const shippingSettings = z
+  .object({
+    methods: z
+      .array(shippingMethod)
+      .min(1)
+      .max(20)
+      .refine((methods) => new Set(methods.map((method) => method.id)).size === methods.length, {
+        message: "Two shipping methods share an id",
+      }),
+    /**
+     * Spend this much and delivery costs nothing. Minor units, measured
+     * against the subtotal.
+     *
+     * A rule about the cart rather than about a method, which is why it is not
+     * simply a method priced at nothing: "free over fifty pounds" has to make
+     * the method the customer already chose free, not offer them a different
+     * one.
+     */
+    freeOver: z.number().int().positive().max(100_000_000).optional(),
+  })
+  .strict()
+
+/** One hundred per cent, in the hundredths of a per cent a rate is written in. */
+export const RATE_SCALE = 10_000
+
+/**
+ * What tax to add, or what part of the price already is tax.
+ *
+ * ## Hundredths of a per cent
+ *
+ * 2000 is twenty per cent. The same convention as a percent coupon's value
+ * and for the same reason: a price is stored in hundredths of a pound, so a
+ * rate is stored in hundredths of a per cent, both are integers because
+ * floating point near money loses pennies, and both are converted where a
+ * merchant types them. Storing 20 for twenty per cent would charge a
+ * hundredth of the tax due and nothing would fail.
+ *
+ * ## Inclusive is not a presentation choice
+ *
+ * Where a price already contains tax — the ordinary case wherever VAT is
+ * charged — the tax is extracted from the total rather than added to it.
+ * Getting it the wrong way round overcharges every customer by the rate, so
+ * it is stated rather than guessed, and false rather than optional at the
+ * point of use.
+ *
+ * ## Flat only, for now
+ *
+ * stripe-integration.md allows "flat or per-region rates". Per-region needs
+ * to know the region, and a quote request does not carry an address yet, so
+ * a rate that varied by one could not be chosen. It is left out rather than
+ * written and unreachable; recorded in docs/phases.md.
+ */
+export const taxSettings = z
+  .object({
+    rate: z.number().int().nonnegative().max(RATE_SCALE),
+    /** Whether the authored prices already contain this tax. */
+    inclusive: z.boolean(),
+  })
+  .strict()
+
 export const COLOR_MODES = ["auto", "light", "dark"] as const
 
 export const colorMode = z.enum(COLOR_MODES)
@@ -231,6 +321,14 @@ export const pageSettings = z
       .optional(),
     favicon: assetReference.optional(),
     tracking: z.array(trackingIntegration).max(20).optional(),
+    /**
+     * Absent means the order is not delivered — a page selling nothing
+     * physical has no shipping, and an empty list of methods would be a
+     * checkout offering a choice of none.
+     */
+    shipping: shippingSettings.optional(),
+    /** Absent means no tax is charged, which is not the same as a rate of nought. */
+    tax: taxSettings.optional(),
     customCss: z.string().max(100_000).optional(),
     /**
      * Absent means `auto`. A default here rather than in the enum, so a
@@ -280,6 +378,9 @@ export type AssetReference = z.infer<typeof assetReference>
 export type VariableReference = z.infer<typeof variableReference>
 export type ThemeReference = z.infer<typeof themeReference>
 export type TrackingIntegration = z.infer<typeof trackingIntegration>
+export type ShippingMethodSetting = z.infer<typeof shippingMethod>
+export type ShippingSettings = z.infer<typeof shippingSettings>
+export type TaxSettings = z.infer<typeof taxSettings>
 export type PageSettings = z.infer<typeof pageSettings>
 export type VariableDefinition = z.infer<typeof variableDefinition>
 export type CheckoutSchema = z.infer<typeof checkoutSchema>

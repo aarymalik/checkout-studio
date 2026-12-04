@@ -500,9 +500,44 @@ Analytics
 
 Tracking Integrations
 
+Shipping
+
+Tax
+
 Custom CSS
 
 These apply to the entire checkout.
+
+Shipping methods and the tax rate live here rather than in a table, because
+pricing runs against the revision the renderer served and a quote is signed
+over its `revisionId`. A rate that could move between a quote and the intent it
+becomes would make the recomputation at intent creation disagree with the
+signed quote and raise `PAYMENT_AMOUNT_MISMATCH`. A published revision is
+immutable, so a published rate cannot move.
+
+```json
+{
+  "shipping": {
+    "methods": [
+      { "id": "standard", "label": "Standard", "amount": 399, "description": "3–5 days" },
+      { "id": "express", "label": "Express", "amount": 999 }
+    ],
+    "freeOver": 5000
+  },
+  "tax": { "rate": 2000, "inclusive": true }
+}
+```
+
+Amounts are minor units, as everywhere else. A tax rate is hundredths of a per
+cent, so `2000` is twenty per cent — the convention a percent coupon's value
+already uses. `inclusive` says whether the authored prices already contain the
+tax, which is extracted from them rather than added to them; it is required
+rather than assumed, because guessing it overcharges or undercharges every
+customer by the rate.
+
+Rates are flat. [stripe-integration.md](./stripe-integration.md) allows
+per-region rates as well, and those wait on a quote request carrying an
+address — a rate that varied by region could not otherwise be chosen.
 
 Tracking integrations are declared as data, never as code.
 
