@@ -10,6 +10,12 @@ export type { CreateProjectInput, UpdateProjectInput } from "./repositories/proj
 export { preferenceRepository, isPreferenceKey, PREFERENCE_KEYS } from "./repositories/preference"
 export type { PreferenceKey } from "./repositories/preference"
 
+export {
+  CHECKOUT_SESSION_LIFETIME_MS,
+  checkoutSessionRepository,
+} from "./repositories/checkoutSession"
+export type { OpenCheckoutSession, StoredCheckoutSession } from "./repositories/checkoutSession"
+
 export { couponRepository } from "./repositories/coupon"
 export type { CouponWithUse, StoredCoupon } from "./repositories/coupon"
 
