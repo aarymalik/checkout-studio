@@ -320,10 +320,28 @@ accept: the total is the thing being charged, so `roundToCharge` belongs to
 the part that assembles it, and a component rounded to a granularity as well
 would be the same rounding applied twice.
 
-Looking a coupon up is not written either. `applyCoupon` is given the record
-and the count of held and redeemed rows, which is what keeps every rule in it
-checkable against a plain object; the repository and the hold at intent
-creation are step 7's.
+`couponRepository.findForQuote` now does the looking up, and returns the count
+of redemptions alongside the row so that `applyCoupon` can stay a function of
+a plain object. It is the second repository here that no user id reaches,
+after published pages: a customer typing a code has no account, and what
+stands in for ownership is a project id the server took off the published
+revision rather than off the request.
+
+Its count is advisory on purpose. A quote is a statement about now, not a
+reservation, so two customers can both be quoted a coupon's last redemption
+and exactly one will get it — the authoritative check is the hold at intent
+creation, in one transaction, which is step 7's. Redeemed rows and unexpired
+holds count; a hold past its time does not, whether or not the job that
+releases them has run or exists.
+
+Two things about coupon codes are worth knowing. `database.md` calls a code
+"unique per project, case-insensitive" and Postgres compares the constraint
+byte for byte, so `SAVE10` and `save10` can both exist while an insensitive
+search finds two; the oldest wins, which at least makes the answer stable.
+And nothing stops a row holding an empty code, which is why an empty query is
+refused before it reaches the database rather than being allowed to match
+one. When the dashboard's write path lands it should fold codes so the
+constraint means what the documentation says.
 
 Shipping and tax had nowhere to be configured, which was a decision nobody had
 made: stripe-integration.md says tax is "merchant-configured flat or per-region
