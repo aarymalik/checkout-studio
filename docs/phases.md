@@ -283,9 +283,25 @@ second: given a coupon that has already been found, it decides whether this
 cart may use it and for how much. `pricing/tax.ts` is the third, now that
 there is a rate to read. `pricing/shipping.ts` is the fourth, and
 `pricing/totals.ts` the last: it adds the components up and is the only place
-that says what will be charged. All five parts of step 4 are written. What
-remains of the step is the orchestrator that runs them in order and the
-repository that finds a coupon by code.
+that says what will be charged. `pricing/quote.ts` runs them in order and
+assembles the result, so step 4 is finished bar the route that calls it. What
+it does not do is sign: that is step 5, in its own module, so that a quote
+cannot be half-signed by a mistake in the assembly and a test of the
+arithmetic needs no secret.
+
+The order is the part worth knowing, because getting it wrong does not fail.
+Shipping is measured against the subtotal less the discount, or a coupon buys
+free delivery; tax is worked out on the discounted goods and the delivery
+together; totals rounds once at the end. Run in another order it charges a
+different number and everything still adds up.
+
+Assembling them found a real bug in `totals.ts`, which had added the tax
+unconditionally since it was written. Where prices already include tax the
+subtotal is the whole of what is owed, so adding it again billed a £100
+inclusive cart £116.67. The fix is in the shape rather than in the arithmetic:
+the total now takes `{ amount, included }` instead of a number, so an amount
+cannot be passed without saying which kind it is. The test that caught it was
+the one asserting a total rather than a tax figure.
 
 Shipping is the one part that produces something to choose from rather than
 only a figure, and three of its decisions are not in any spec. Nothing chosen
