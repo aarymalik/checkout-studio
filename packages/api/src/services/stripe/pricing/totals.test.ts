@@ -24,7 +24,13 @@ describe("adding the components up", () => {
 
   it("subtracts the discount and adds the rest", () => {
     expect(
-      totalsFor({ currency: "GBP", subtotal: 5000, discount: 500, shipping: 399, tax: 920 }),
+      totalsFor({
+        currency: "GBP",
+        subtotal: 5000,
+        discount: 500,
+        shipping: 399,
+        tax: { amount: 920, included: false },
+      }),
     ).toStrictEqual({
       subtotal: 5000,
       discount: 500,
@@ -36,7 +42,9 @@ describe("adding the components up", () => {
 
   it("treats every component as nothing until its stage exists", () => {
     expect(totalsFor({ currency: "GBP", subtotal: 1000, shipping: 250 }).total).toBe(1250)
-    expect(totalsFor({ currency: "GBP", subtotal: 1000, tax: 200 }).total).toBe(1200)
+    expect(
+      totalsFor({ currency: "GBP", subtotal: 1000, tax: { amount: 200, included: false } }).total,
+    ).toBe(1200)
     expect(totalsFor({ currency: "GBP", subtotal: 1000, discount: 250 }).total).toBe(750)
   })
 
@@ -46,6 +54,42 @@ describe("adding the components up", () => {
 
   it("allows an order of nothing", () => {
     expect(totalsFor({ currency: "GBP", subtotal: 0 }).total).toBe(0)
+  })
+})
+
+describe("tax that is already in the price", () => {
+  it("reports it without adding it, because the subtotal already holds it", () => {
+    const amounts = totalsFor({
+      currency: "GBP",
+      subtotal: 10_000,
+      tax: { amount: 1667, included: true },
+    })
+
+    expect(amounts.tax).toBe(1667)
+    expect(amounts.total).toBe(10_000)
+  })
+
+  it("differs from the added sum by exactly the overcharge it prevents", () => {
+    const inputs = { currency: "GBP", subtotal: 10_000 } as const
+
+    const added = totalsFor({ ...inputs, tax: { amount: 1667, included: false } })
+    const inside = totalsFor({ ...inputs, tax: { amount: 1667, included: true } })
+
+    expect(added.total).toBe(11_667)
+    expect(inside.total).toBe(10_000)
+  })
+
+  it("still subtracts the discount and adds the delivery around it", () => {
+    const amounts = totalsFor({
+      currency: "GBP",
+      subtotal: 10_000,
+      discount: 1000,
+      shipping: 400,
+      tax: { amount: 1567, included: true },
+    })
+
+    expect(amounts.total).toBe(9400)
+    expect(amounts.tax).toBe(1567)
   })
 })
 
@@ -97,7 +141,7 @@ describe("components that mean a stage above went wrong", () => {
     ["discount", { subtotal: 1000, discount: -1 }],
     ["shipping", { subtotal: 1000, shipping: 0.5 }],
     ["shipping", { subtotal: 1000, shipping: Number.POSITIVE_INFINITY }],
-    ["tax", { subtotal: 1000, tax: -200 }],
+    ["tax", { subtotal: 1000, tax: { amount: -200, included: false } }],
   ])("throws rather than charge a %s that is not a whole minor unit", (name, input) => {
     expect(() => totalsFor({ currency: "GBP", ...input })).toThrow(
       new RegExp(`A quote's ${name} must be a whole number of minor units`),

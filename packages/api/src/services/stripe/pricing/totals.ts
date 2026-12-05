@@ -54,10 +54,23 @@ export interface QuoteAmounts {
 export interface TotalsInput {
   currency: string
   subtotal: number
-  /** Each absent until the stage that produces it exists. */
   discount?: number
   shipping?: number
-  tax?: number
+  /**
+   * Absent when no tax is charged.
+   *
+   * `included` is not a label on the figure, it decides the sum. Where the
+   * prices already contain the tax, the subtotal is the whole of what is
+   * owed and adding the tax to it charges it twice — a £100 price inclusive
+   * of twenty per cent becomes £116.67 and the customer is billed for
+   * reading the page.
+   *
+   * It is a field of the tax rather than a flag beside it so that an amount
+   * cannot be passed without saying which kind it is. The first version took
+   * a bare number, and the quote that assembled it double-counted on its
+   * first inclusive cart.
+   */
+  tax?: { amount: number; included: boolean }
 }
 
 /**
@@ -87,12 +100,17 @@ function check(name: string, value: number): number {
  * subtotal, because the stage that produced it caps it at what it applies to,
  * and a total below nothing is refused rather than clamped for the same
  * reason the checks above throw.
+ *
+ * Tax is added only when it is not already in the prices. Either way the
+ * quote reports it, because a customer is entitled to know how much of what
+ * they paid was tax whether or not it was ever a separate figure.
  */
 export function totalsFor(input: TotalsInput): QuoteAmounts {
   const subtotal = check("subtotal", input.subtotal)
   const discount = check("discount", input.discount ?? 0)
   const shipping = check("shipping", input.shipping ?? 0)
-  const tax = check("tax", input.tax ?? 0)
+  const tax = check("tax", input.tax?.amount ?? 0)
+  const owedOnTop = input.tax?.included === true ? 0 : tax
 
   if (discount > subtotal) {
     throw new RangeError(
@@ -105,6 +123,6 @@ export function totalsFor(input: TotalsInput): QuoteAmounts {
     discount,
     shipping,
     tax,
-    total: roundToCharge(subtotal - discount + shipping + tax, input.currency),
+    total: roundToCharge(subtotal - discount + shipping + owedOnTop, input.currency),
   }
 }
