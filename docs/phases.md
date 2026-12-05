@@ -284,10 +284,34 @@ cart may use it and for how much. `pricing/tax.ts` is the third, now that
 there is a rate to read. `pricing/shipping.ts` is the fourth, and
 `pricing/totals.ts` the last: it adds the components up and is the only place
 that says what will be charged. `pricing/quote.ts` runs them in order and
-assembles the result, so step 4 is finished bar the route that calls it. What
-it does not do is sign: that is step 5, in its own module, so that a quote
-cannot be half-signed by a mistake in the assembly and a test of the
+assembles the result, so step 4 is finished bar the route that calls it.
+Signing is step 5, now done in `pricing/sign.ts`, kept separate so that a
+quote cannot be half-signed by a mistake in the assembly and a test of the
 arithmetic needs no secret.
+
+The signature covers the whole quote rather than the six fields the spec's
+formula names, because a list of fields falls behind the type and two of the
+omissions already mattered. `expiresAt` is not in the formula, and a
+signature that does not cover it lets an hour-old price be accepted by
+writing a later date into the field that says when it dies; the breakdown is
+not in it either, and a quote whose `tax` can be edited can show a customer
+one story while charging another. Each part is written with its length in
+front, because plain concatenation is not injective — a session of `ab` and a
+revision of `c` would otherwise sign the same bytes as `a` and `bc`.
+
+Tampering and expiry are separate functions on purpose. An expired quote is
+ordinary and the answer is to price the cart again; a signature that does not
+match means something altered the quote in transit, which error-handling.md
+puts in the `critical` class. One boolean for both would throw the
+distinction away at the only place that can still draw it.
+
+Two things it does not have. The secret is an argument rather than read from
+the environment, so `QUOTE_SIGNING_SECRET` is not declared anywhere yet — it
+belongs with the route that supplies it, because a required secret with no
+consumer would stop the renderer booting for nobody's benefit. And
+`sessionId` is passed in: `CheckoutSession` has a table from Phase 2 and no
+repository, which the route will need before it can quote twice for the same
+customer.
 
 The order is the part worth knowing, because getting it wrong does not fail.
 Shipping is measured against the subtotal less the discount, or a coupon buys
