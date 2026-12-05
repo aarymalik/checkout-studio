@@ -10,6 +10,9 @@ export type { CreateProjectInput, UpdateProjectInput } from "./repositories/proj
 export { preferenceRepository, isPreferenceKey, PREFERENCE_KEYS } from "./repositories/preference"
 export type { PreferenceKey } from "./repositories/preference"
 
+export { couponRepository } from "./repositories/coupon"
+export type { CouponWithUse, StoredCoupon } from "./repositories/coupon"
+
 export { pageRepository, DraftConflictError } from "./repositories/page"
 export type { StoredDocument } from "./repositories/page"
 export type { CreatePageInput } from "./repositories/page"
