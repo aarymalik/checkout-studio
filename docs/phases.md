@@ -309,9 +309,23 @@ Two things it does not have. The secret is an argument rather than read from
 the environment, so `QUOTE_SIGNING_SECRET` is not declared anywhere yet — it
 belongs with the route that supplies it, because a required secret with no
 consumer would stop the renderer booting for nobody's benefit. And
-`sessionId` is passed in: `CheckoutSession` has a table from Phase 2 and no
-repository, which the route will need before it can quote twice for the same
-customer.
+`sessionId` is passed in, which `checkoutSessionRepository` now supplies: the
+`CheckoutSession` table has been there since Phase 2 and had no repository.
+
+A session id is the whole of a customer's claim, so `find` is given the page
+and revision it is supposed to belong to and answers null unless both match.
+One opened on a page cannot be spent on another, and one opened before a
+republish cannot be carried into the revision that replaced it — which is
+what stops a quote signed for one cart being presented for a different one.
+Only an `open` session resolves; `processing` and `completed` belong to carts
+somebody has already committed to. Null covers every reason, because telling
+them apart would tell an unauthenticated caller which session ids exist.
+
+A session lasts a day. A quote inside it lasts fifteen minutes and a coupon
+hold thirty, so the day is the outer envelope rather than anything a customer
+waits on. On the stroke of its expiry it is still good, which is the reading
+`hasExpired` already took of a quote's — the two disagreeing by a millisecond
+is the kind of thing that costs an afternoon on a round number.
 
 The order is the part worth knowing, because getting it wrong does not fail.
 Shipping is measured against the subtotal less the discount, or a coupon buys

@@ -1,0 +1,265 @@
+import { beforeEach, describe, expect, it } from "vitest"
+
+import { CHECKOUT_SESSION_LIFETIME_MS, checkoutSessionRepository } from "../../src"
+import { pageRepository } from "../../src/repositories/page"
+import { projectRepository } from "../../src/repositories/project"
+import { revisionRepository } from "../../src/repositories/revision"
+import { createTenant, prisma, truncateAll } from "../helpers"
+
+/**
+ * One customer's attempt at one checkout.
+ *
+ * A session id is the whole of a customer's claim — holding one is the only
+ * thing they present — so most of these are about what that claim is checked
+ * against. A session opened on one page must not be spendable on another,
+ * and one opened before a republish must not be carried into the revision
+ * that replaced it.
+ */
+
+const NOW = new Date("2026-06-15T12:00:00.000Z")
+
+let counter = 0
+
+async function aRevision(): Promise<{
+  tenant: Awaited<ReturnType<typeof createTenant>> & { projectId: string }
+  pageId: string
+  revisionId: string
+}> {
+  counter += 1
+  const tenant = await createTenant()
+  const project = await projectRepository.create(tenant, {
+    name: "P",
+    slug: `p-${String(Date.now())}-${String(counter)}`,
+  })
+  const scoped = { ...tenant, projectId: project.id }
+
+  const page = await pageRepository.create(scoped, {
+    title: "Checkout",
+    slug: `checkout-${String(counter)}`,
+    draftSchema: { version: "1.0.0", nodes: {} },
+  })
+
+  const revision = await revisionRepository.create(scoped, {
+    pageId: page.id,
+    kind: "publish",
+    schema: { version: "1.0.0", nodes: {} },
+    theme: {},
+    schemaVersion: "1.0.0",
+    rendererVersion: "1.0.0",
+    createdBy: "test",
+  })
+
+  if (revision === null) throw new Error("no revision")
+
+  return { tenant: scoped, pageId: page.id, revisionId: revision.id }
+}
+
+beforeEach(truncateAll)
+
+describe("opening one", () => {
+  it("issues a session bound to the page and revision being served", async () => {
+    const { pageId, revisionId } = await aRevision()
+
+    const session = await checkoutSessionRepository.open({ pageId, revisionId, now: NOW })
+
+    expect(session.pageId).toBe(pageId)
+    expect(session.revisionId).toBe(revisionId)
+    expect(session.latestQuoteId).toBeNull()
+  })
+
+  it("expires it a day later", async () => {
+    const { pageId, revisionId } = await aRevision()
+
+    const session = await checkoutSessionRepository.open({ pageId, revisionId, now: NOW })
+
+    expect(session.expiresAt).toEqual(new Date(NOW.getTime() + CHECKOUT_SESSION_LIFETIME_MS))
+    expect(CHECKOUT_SESSION_LIFETIME_MS).toBe(86_400_000)
+  })
+
+  it("keeps the evidence a dispute would need, when there is any", async () => {
+    const { pageId, revisionId } = await aRevision()
+
+    const session = await checkoutSessionRepository.open({
+      pageId,
+      revisionId,
+      ip: "203.0.113.4",
+      userAgent: "Mozilla/5.0",
+      now: NOW,
+    })
+
+    const stored = await prisma.checkoutSession.findUnique({
+      where: { id: session.id },
+      select: { ip: true, userAgent: true },
+    })
+
+    expect(stored).toStrictEqual({ ip: "203.0.113.4", userAgent: "Mozilla/5.0" })
+  })
+
+  it("records nothing rather than something empty when there is none", async () => {
+    const { pageId, revisionId } = await aRevision()
+
+    const session = await checkoutSessionRepository.open({ pageId, revisionId, now: NOW })
+
+    const stored = await prisma.checkoutSession.findUnique({
+      where: { id: session.id },
+      select: { ip: true, userAgent: true },
+    })
+
+    expect(stored).toStrictEqual({ ip: null, userAgent: null })
+  })
+})
+
+describe("finding one again", () => {
+  it("resolves it for the page and revision it was opened on", async () => {
+    const { pageId, revisionId } = await aRevision()
+    const opened = await checkoutSessionRepository.open({ pageId, revisionId, now: NOW })
+
+    const found = await checkoutSessionRepository.find(opened.id, { pageId, revisionId, now: NOW })
+
+    expect(found?.id).toBe(opened.id)
+  })
+
+  it("refuses to resolve it on another page, with its own revision held constant", async () => {
+    /*
+     * Both differing is not a test of either. Asking with this session's own
+     * revision and somebody else's page leaves only the page check standing.
+     */
+    const first = await aRevision()
+    const second = await aRevision()
+    const opened = await checkoutSessionRepository.open({
+      pageId: first.pageId,
+      revisionId: first.revisionId,
+      now: NOW,
+    })
+
+    expect(
+      await checkoutSessionRepository.find(opened.id, {
+        pageId: second.pageId,
+        revisionId: first.revisionId,
+        now: NOW,
+      }),
+    ).toBeNull()
+  })
+
+  it("resolves the session asked for, not whichever is lying about", async () => {
+    const { pageId, revisionId } = await aRevision()
+    const mine = await checkoutSessionRepository.open({ pageId, revisionId, now: NOW })
+    const theirs = await checkoutSessionRepository.open({ pageId, revisionId, now: NOW })
+
+    expect(mine.id).not.toBe(theirs.id)
+
+    const found = await checkoutSessionRepository.find(theirs.id, { pageId, revisionId, now: NOW })
+
+    expect(found?.id).toBe(theirs.id)
+  })
+
+  it("refuses to resolve it on another page", async () => {
+    const first = await aRevision()
+    const second = await aRevision()
+    const opened = await checkoutSessionRepository.open({
+      pageId: first.pageId,
+      revisionId: first.revisionId,
+      now: NOW,
+    })
+
+    expect(
+      await checkoutSessionRepository.find(opened.id, {
+        pageId: second.pageId,
+        revisionId: second.revisionId,
+        now: NOW,
+      }),
+    ).toBeNull()
+  })
+
+  it("refuses to carry it into the revision that replaced it", async () => {
+    const { tenant, pageId, revisionId } = await aRevision()
+    const opened = await checkoutSessionRepository.open({ pageId, revisionId, now: NOW })
+
+    // The merchant publishes again while the customer's tab is open.
+    const republished = await revisionRepository.create(tenant, {
+      pageId,
+      kind: "publish",
+      schema: { version: "1.0.0", nodes: {} },
+      theme: {},
+      schemaVersion: "1.0.0",
+      rendererVersion: "1.0.0",
+      createdBy: "test",
+    })
+
+    expect(republished?.id).not.toBe(revisionId)
+    expect(
+      await checkoutSessionRepository.find(opened.id, {
+        pageId,
+        revisionId: republished?.id ?? "",
+        now: NOW,
+      }),
+    ).toBeNull()
+
+    // And still resolves against the revision it was actually opened on.
+    expect(
+      await checkoutSessionRepository.find(opened.id, { pageId, revisionId, now: NOW }),
+    ).not.toBeNull()
+  })
+
+  it("refuses one that has run out", async () => {
+    const { pageId, revisionId } = await aRevision()
+    const opened = await checkoutSessionRepository.open({ pageId, revisionId, now: NOW })
+
+    const after = new Date(NOW.getTime() + CHECKOUT_SESSION_LIFETIME_MS + 1)
+
+    expect(
+      await checkoutSessionRepository.find(opened.id, { pageId, revisionId, now: after }),
+    ).toBeNull()
+  })
+
+  it("resolves one on the stroke of its expiry, as a quote's reading does", async () => {
+    const { pageId, revisionId } = await aRevision()
+    const opened = await checkoutSessionRepository.open({ pageId, revisionId, now: NOW })
+
+    const justBefore = new Date(NOW.getTime() + CHECKOUT_SESSION_LIFETIME_MS - 1)
+    const exactly = new Date(NOW.getTime() + CHECKOUT_SESSION_LIFETIME_MS)
+
+    expect(
+      await checkoutSessionRepository.find(opened.id, { pageId, revisionId, now: justBefore }),
+    ).not.toBeNull()
+    expect(
+      await checkoutSessionRepository.find(opened.id, { pageId, revisionId, now: exactly }),
+    ).not.toBeNull()
+  })
+
+  it.each(["processing", "completed", "abandoned", "expired"] as const)(
+    "refuses one that is %s, because its cart is no longer open to pricing",
+    async (status) => {
+      const { pageId, revisionId } = await aRevision()
+      const opened = await checkoutSessionRepository.open({ pageId, revisionId, now: NOW })
+      await prisma.checkoutSession.update({ where: { id: opened.id }, data: { status } })
+
+      expect(
+        await checkoutSessionRepository.find(opened.id, { pageId, revisionId, now: NOW }),
+      ).toBeNull()
+    },
+  )
+
+  it("returns nothing for an id nobody issued", async () => {
+    const { pageId, revisionId } = await aRevision()
+
+    expect(
+      await checkoutSessionRepository.find("cs_invented", { pageId, revisionId, now: NOW }),
+    ).toBeNull()
+    expect(await checkoutSessionRepository.find("", { pageId, revisionId, now: NOW })).toBeNull()
+  })
+})
+
+describe("recording the quote it was last given", () => {
+  it("remembers the newest, so intent creation can refuse an older one", async () => {
+    const { pageId, revisionId } = await aRevision()
+    const opened = await checkoutSessionRepository.open({ pageId, revisionId, now: NOW })
+
+    await checkoutSessionRepository.recordQuote(opened.id, "qt_1")
+    await checkoutSessionRepository.recordQuote(opened.id, "qt_2")
+
+    const found = await checkoutSessionRepository.find(opened.id, { pageId, revisionId, now: NOW })
+
+    expect(found?.latestQuoteId).toBe("qt_2")
+  })
+})
