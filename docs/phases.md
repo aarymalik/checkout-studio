@@ -305,11 +305,9 @@ match means something altered the quote in transit, which error-handling.md
 puts in the `critical` class. One boolean for both would throw the
 distinction away at the only place that can still draw it.
 
-Two things it does not have. The secret is an argument rather than read from
-the environment, so `QUOTE_SIGNING_SECRET` is not declared anywhere yet — it
-belongs with the route that supplies it, because a required secret with no
-consumer would stop the renderer booting for nobody's benefit. And
-`sessionId` is passed in, which `checkoutSessionRepository` now supplies: the
+The secret is an argument rather than read from the environment.
+`QUOTE_SIGNING_SECRET` is declared on the renderer, which is the application
+that supplies it, and `sessionId` comes from `checkoutSessionRepository`: the
 `CheckoutSession` table has been there since Phase 2 and had no repository.
 
 A session id is the whole of a customer's claim, so `find` is given the page
@@ -326,6 +324,24 @@ hold thirty, so the day is the outer envelope rather than anything a customer
 waits on. On the stroke of its expiry it is still good, which is the reading
 `hasExpired` already took of a quote's — the two disagreeing by a millisecond
 is the kind of thing that costs an afternoon on a round number.
+
+`POST /api/checkout/quote` on the renderer is the first thing in this phase a
+customer can reach. It is where steps 4 and 5 are finally run against a real
+page, and the decision in it worth knowing is that **the revision is not the
+browser's to name**. The spec's `QuoteRequest` carries a `revisionId` so that
+a quote matches the document on screen even when the renderer fell back to an
+older one; taken from the request, that is a price list to choose from. So
+the route walks the same fallback chain the page walked, which `published.ts`
+now exposes without resolving assets — pricing needs the document and not a
+single image, and a cart is re-priced on every change.
+
+A session id that does not resolve is treated as none rather than as an
+error, because it means a republish, a new day or a stray string, and in all
+three the honest answer is a new attempt at this checkout rather than a dead
+end for somebody with a full cart. A refused coupon answers 200 with the
+reason, since the cart is unchanged and the provider only has to drop the
+code; everything else that cannot be priced answers 409 with the same bland
+sentence.
 
 The order is the part worth knowing, because getting it wrong does not fail.
 Shipping is measured against the subtotal less the discount, or a coupon buys

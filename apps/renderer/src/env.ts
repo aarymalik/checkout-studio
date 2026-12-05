@@ -54,6 +54,15 @@ const schema = z
      */
     ASSET_BASE_URL: nodeEnv === "production" ? z.string().url() : z.string().url().optional(),
 
+    /**
+     * What a quote is signed with, so it cannot come back altered.
+     *
+     * Thirty-two characters is the floor the signing module keeps as well,
+     * because a key short enough to guess produces signatures anybody can
+     * forge and everything goes on looking as though it works.
+     */
+    QUOTE_SIGNING_SECRET: z.string().min(32),
+
     STRIPE_SECRET_KEY: stripeSecretKey(nodeEnv),
     NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: stripePublishableKey(nodeEnv),
     STRIPE_WEBHOOK_SECRET: stripeWebhookSecret,
