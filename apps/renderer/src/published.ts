@@ -42,7 +42,7 @@ import { registry } from "./registry"
  */
 
 /** A revision that parsed, before its assets have been looked up. */
-interface ReadRevision {
+export interface ReadRevision {
   document: CheckoutSchema
   theme: CheckoutTheme
   title: string
@@ -163,14 +163,22 @@ export async function resolveEmbed(pageId: string): Promise<ResolvedPage | null>
   return resolve(await publishedRepository.findPublishedById(pageId))
 }
 
-async function resolve(published: PublishedPage | null): Promise<ResolvedPage | null> {
+/**
+ * The revision a page actually serves, and the record it came from.
+ *
+ * The walk itself, with no assets attached. Pricing needs the revision and
+ * not a single image, and looking the assets up would be a database query on
+ * every change to a cart — so the chain is chosen here once and the two
+ * callers take what they need.
+ */
+async function chooseRevision(
+  published: PublishedPage | null,
+): Promise<{ source: PublishedPage; revision: ReadRevision } | null> {
   if (published === null) return null
 
   const current = readRevision(published)
 
-  if (current !== null) {
-    return { ...current, resolveAsset: await resolverFor(published, current.document) }
-  }
+  if (current !== null) return { source: published, revision: current }
 
   const previous = await publishedRepository.previousRevision(
     published.pageId,
@@ -183,15 +191,46 @@ async function resolve(published: PublishedPage | null): Promise<ResolvedPage | 
 
   if (fallback === null) return null
 
+  return { source: previous, revision: { ...fallback, degraded: true } }
+}
+
+async function resolve(published: PublishedPage | null): Promise<ResolvedPage | null> {
+  const chosen = await chooseRevision(published)
+
+  if (chosen === null) return null
+
   /*
-   * The older revision's own assets, not the failed one's. A revision is a
-   * snapshot and may name a different set.
+   * The serving revision's own assets, which for a fallback are the older
+   * revision's rather than the failed one's. A revision is a snapshot and
+   * may name a different set.
    */
   return {
-    ...fallback,
-    degraded: true,
-    resolveAsset: await resolverFor(previous, fallback.document),
+    ...chosen.revision,
+    resolveAsset: await resolverFor(chosen.source, chosen.revision.document),
   }
+}
+
+/** A revision to price against, and who it belongs to. */
+export interface RevisionToPrice extends ReadRevision {
+  projectId: string
+  pageId: string
+}
+
+/**
+ * The revision a page serves, for pricing it.
+ *
+ * The same chain a customer's page followed, so a quote is for the document
+ * in front of them — including when that is the fallback, which is the case
+ * the spec's `revisionId` on a quote request exists for. Taking the walk
+ * rather than the client's word for it is what stops somebody naming an
+ * older revision and being quoted its prices.
+ */
+export async function resolveRevisionToPrice(pageId: string): Promise<RevisionToPrice | null> {
+  const chosen = await chooseRevision(await publishedRepository.findPublishedById(pageId))
+
+  if (chosen === null) return null
+
+  return { ...chosen.revision, projectId: chosen.source.projectId, pageId: chosen.source.pageId }
 }
 
 /**

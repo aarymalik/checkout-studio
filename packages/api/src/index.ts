@@ -8,6 +8,11 @@ export type {
 
 export { withErrorHandling } from "./errors/withErrorHandling"
 
+export { buildQuote, QUOTE_LIFETIME_MS } from "./services/stripe/pricing/quote"
+export type { QuoteInputs, QuoteOutcome, UnsignedQuote } from "./services/stripe/pricing/quote"
+export { hasExpired, signQuote, verifyQuote } from "./services/stripe/pricing/sign"
+export type { QuoteIdentity } from "./services/stripe/pricing/sign"
+
 export {
   authenticate,
   authenticateToken,

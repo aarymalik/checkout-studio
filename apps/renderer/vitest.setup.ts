@@ -16,6 +16,7 @@ Object.assign(process.env, {
   UPSTASH_REDIS_REST_URL: "http://localhost:8089",
   UPSTASH_REDIS_REST_TOKEN: "test-token",
   AUTH_SESSION_SECRET: "test-session-secret-at-least-32-bytes-long",
+  QUOTE_SIGNING_SECRET: "test-quote-signing-secret-at-least-32-bytes",
   RESEND_API_KEY: "re_test_key",
   EMAIL_FROM: "noreply@example.test",
   ASSET_BASE_URL: "http://localhost:9000/checkout-assets",
