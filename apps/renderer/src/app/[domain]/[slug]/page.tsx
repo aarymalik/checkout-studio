@@ -4,6 +4,7 @@ import { notFound } from "next/navigation"
 import type { Metadata } from "next"
 import type { ReactElement } from "react"
 
+import { Checkout } from "../../../checkout/Checkout"
 import { registry } from "../../../registry"
 import { resolvePage } from "../../../published"
 
@@ -56,22 +57,24 @@ export default async function PublishedPage({ params }: RouteParams): Promise<Re
   }
 
   return (
-    <CheckoutRenderer
-      schema={page.document}
-      theme={page.theme}
-      registry={registry}
-      mode="published"
-      resolveAsset={page.resolveAsset}
-      onWarnings={(warnings) => {
-        for (const warning of warnings) {
-          logger.warn("renderer.page.warning", {
-            revisionId: page.revisionId,
-            code: warning.code,
-            nodeId: warning.nodeId,
-            message: warning.message,
-          })
-        }
-      }}
-    />
+    <Checkout pageId={page.pageId}>
+      <CheckoutRenderer
+        schema={page.document}
+        theme={page.theme}
+        registry={registry}
+        mode="published"
+        resolveAsset={page.resolveAsset}
+        onWarnings={(warnings) => {
+          for (const warning of warnings) {
+            logger.warn("renderer.page.warning", {
+              revisionId: page.revisionId,
+              code: warning.code,
+              nodeId: warning.nodeId,
+              message: warning.message,
+            })
+          }
+        }}
+      />
+    </Checkout>
   )
 }
