@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto"
 
 import { canonicalText } from "@checkout-studio/schema"
+import { unambiguous } from "@checkout-studio/utils"
 import type { Quote } from "@checkout-studio/types"
 
 import { secretsMatch } from "../../auth/tokens"
@@ -31,9 +32,10 @@ import type { UnsignedQuote } from "./quote"
  *
  * Concatenation is not injective. Joined plainly, a session of `ab` and a
  * revision of `c` produce the same bytes as `a` and `bc`, so two different
- * quotes can share a signature and one can be presented as the other. Each
- * part is written with its length in front, which makes the encoding
- * reversible and the collision impossible.
+ * quotes can share a signature and one can be presented as the other.
+ * `unambiguous` writes each part's length in front, which makes the encoding
+ * reversible and the collision impossible. It is shared with Connect's state
+ * token, which signs a different list of fields against the same hazard.
  *
  * ## Tampered and expired are different answers
  *
@@ -71,9 +73,7 @@ function digest(quote: UnsignedQuote, identity: QuoteIdentity, secret: string): 
     )
   }
 
-  const parts = [canonicalText(quote), identity.sessionId, identity.revisionId]
-
-  const payload = parts.map((part) => `${String(Buffer.byteLength(part, "utf8"))}:${part}`).join("")
+  const payload = unambiguous([canonicalText(quote), identity.sessionId, identity.revisionId])
 
   return createHmac("sha256", secret).update(payload, "utf8").digest("hex")
 }

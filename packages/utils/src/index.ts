@@ -25,6 +25,7 @@ export {
 } from "./embed/origins"
 export type { EmbedMode, EmbedOrigin, OriginRefusal } from "./embed/origins"
 export { minorUnitsPerMajor } from "./money/currency"
+export { unambiguous } from "./security/payload"
 export { securityHeaders } from "./security/headers"
 export type { SecurityHeaderOptions } from "./security/headers"
 export { slugify, uniqueSlug } from "./text/slug"

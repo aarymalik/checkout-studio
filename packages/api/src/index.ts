@@ -8,6 +8,9 @@ export type {
 
 export { withErrorHandling } from "./errors/withErrorHandling"
 
+export { STATE_TTL_SECONDS, consumeState, issueState } from "./services/stripe/connect/state"
+export type { ConnectFlow } from "./services/stripe/connect/state"
+
 export { buildQuote, QUOTE_LIFETIME_MS } from "./services/stripe/pricing/quote"
 export type { QuoteInputs, QuoteOutcome, UnsignedQuote } from "./services/stripe/pricing/quote"
 export { hasExpired, signQuote, verifyQuote } from "./services/stripe/pricing/sign"
