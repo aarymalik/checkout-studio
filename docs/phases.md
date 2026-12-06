@@ -343,6 +343,20 @@ reason, since the cart is unchanged and the provider only has to drop the
 code; everything else that cannot be priced answers 409 with the same bland
 sentence.
 
+Step 6 closes the Phase 11 seam. `apps/renderer/src/checkout/source.ts` is
+the `CheckoutDataSource` the components were built against, and it lives in
+the application for the reason the plugin's own entry point gives — "a data
+source is a property of the application doing the rendering rather than of
+the plugin". It holds the session in a closure rather than in state, because
+a session id is not something the page displays and state would re-render
+every component reading the checkout the moment one arrived; it keeps the
+session a refusal came back with, or every mistyped coupon code would open a
+row of its own. An abort is allowed to reach the provider as a rejection,
+since the provider checks `aborted` before reacting and a source that turned
+one into a problem would blank a total the customer is still looking at.
+
+Nothing mounts `CheckoutProvider` yet, which is what remains of step 6.
+
 The order is the part worth knowing, because getting it wrong does not fail.
 Shipping is measured against the subtotal less the discount, or a coupon buys
 free delivery; tax is worked out on the discounted goods and the delivery
