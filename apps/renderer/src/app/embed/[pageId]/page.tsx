@@ -4,6 +4,7 @@ import { notFound } from "next/navigation"
 import type { Metadata } from "next"
 import type { ReactElement } from "react"
 
+import { Checkout } from "../../../checkout/Checkout"
 import { registry } from "../../../registry"
 import { resolveEmbed } from "../../../published"
 import { FrameChannel } from "./FrameChannel"
@@ -60,23 +61,25 @@ export default async function EmbeddedCheckout({ params }: RouteParams): Promise
         frame that cannot talk to its host still shows a working checkout.
       */}
       <FrameChannel />
-      <CheckoutRenderer
-        schema={page.document}
-        theme={page.theme}
-        registry={registry}
-        mode="embed"
-        resolveAsset={page.resolveAsset}
-        onWarnings={(warnings) => {
-          for (const warning of warnings) {
-            logger.warn("renderer.embed.warning", {
-              revisionId: page.revisionId,
-              code: warning.code,
-              nodeId: warning.nodeId,
-              message: warning.message,
-            })
-          }
-        }}
-      />
+      <Checkout pageId={page.pageId}>
+        <CheckoutRenderer
+          schema={page.document}
+          theme={page.theme}
+          registry={registry}
+          mode="embed"
+          resolveAsset={page.resolveAsset}
+          onWarnings={(warnings) => {
+            for (const warning of warnings) {
+              logger.warn("renderer.embed.warning", {
+                revisionId: page.revisionId,
+                code: warning.code,
+                nodeId: warning.nodeId,
+                message: warning.message,
+              })
+            }
+          }}
+        />
+      </Checkout>
     </>
   )
 }

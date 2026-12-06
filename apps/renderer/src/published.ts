@@ -53,6 +53,15 @@ export interface ReadRevision {
 
 export interface ResolvedPage extends ReadRevision {
   /**
+   * Which page this is, from the record rather than from the snapshot.
+   *
+   * The document carries a `pageId` of its own and it should be the same
+   * one, but a snapshot is a copy written at publish time and the endpoint a
+   * customer's browser asks for a price is addressed by this. Taking it from
+   * the row means the two cannot drift.
+   */
+  pageId: string
+  /**
    * The URLs for the assets this page names.
    *
    * Resolved before rendering because the renderer walks the tree
@@ -206,6 +215,7 @@ async function resolve(published: PublishedPage | null): Promise<ResolvedPage | 
    */
   return {
     ...chosen.revision,
+    pageId: chosen.source.pageId,
     resolveAsset: await resolverFor(chosen.source, chosen.revision.document),
   }
 }
@@ -302,6 +312,7 @@ export async function resolvePreview(token: string): Promise<ResolvedPage | null
     document: prepared.document,
     theme,
     title: page.title,
+    pageId,
     /* A draft is not a revision and has no id; the page's stands in for logs. */
     revisionId: pageId,
     degraded: false,

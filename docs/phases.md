@@ -355,7 +355,33 @@ row of its own. An abort is allowed to reach the provider as a rejection,
 since the provider checks `aborted` before reacting and a source that turned
 one into a problem would blank a total the customer is still looking at.
 
-Nothing mounts `CheckoutProvider` yet, which is what remains of step 6.
+`apps/renderer/src/checkout/Checkout.tsx` mounts it, and step 6 is done.
+
+It is a client component of ours rather than the provider used directly,
+because a data source is an object with a method and only data crosses the
+server boundary. The page passes a page id, which is a string, and the source
+is built on the client. The rendered tree goes through as `children`, which
+is what keeps the walker on the server — the renderer's own suite asserts it
+by checking that a page drawing an asset still ships no JavaScript.
+
+The source is held with `useState` and a lazy initialiser rather than
+`useMemo`. React is explicit that a memo may be thrown away and recomputed,
+which for a cached value costs a recomputation and for the only copy of a
+checkout session is a new session row, appearing rarely and under memory
+pressure. No test can tell the two apart, since React does not discard on
+demand; the choice rests on the documented contract.
+
+Every page gets one, including those that sell nothing. The checkout plugin
+is activated in the registry for every page already, so a scan for a
+`checkout.` node would save no bytes — only a dynamic import would, and that
+would buy a loading boundary on the path that takes somebody's money. A
+provider with an empty cart returns before it asks for a quote. Wrapping
+costs the provider and the source entering the client graph, which measured
+0.8 KB.
+
+The preview route is deliberately not wrapped. It shows a draft, and the
+quote endpoint prices the published revision, so a provider there would put
+prices from one document beside the content of another.
 
 The order is the part worth knowing, because getting it wrong does not fail.
 Shipping is measured against the subtotal less the discount, or a coupon buys
