@@ -257,7 +257,7 @@ table said nothing had begun, and 13 was marked In Review — every step
 finished — while it had not been started. What is actually done, so the next
 person does not have to read the git log —
 
-Phase 13 has its data model and nothing that talks to Stripe. The tables are
+Phase 13 has its pricing half and the beginning of Connect. The tables are
 there from Phase 2 — `StripeConnection`, `Customer`, `CheckoutSession`, `Order`,
 `OrderItem`, `Coupon`, `CouponRedemption`, `WebhookEvent` — and `Order` carries
 the unique constraint on `stripePaymentIntentId` that step 16 asks for. Above
@@ -382,6 +382,30 @@ costs the provider and the source entering the client graph, which measured
 The preview route is deliberately not wrapped. It shows a draft, and the
 quote endpoint prices the published revision, so a provider there would put
 prices from one document beside the content of another.
+
+Step 1 has begun with the state token in
+`packages/api/src/services/stripe/connect/state.ts`, which is what makes a
+Connect callback provable. The threat is a merchant's browser being made to
+finish an authorization they did not start — connecting an attacker's
+account to their project, or theirs to an attacker's — and the callback
+looks ordinary either way.
+
+What travels is a random nonce and a signature; what is remembered, for ten
+minutes, is the project and the user. The nonce alone would answer forgery,
+and the signature answers a different threat: Redis is shared with rate
+limits and idempotency keys, so a record in it rewritten to name another
+project would attach a connection to the wrong one. The signature covers the
+record's own nonce as well, or one token's signature would prove any other
+token for the same flow.
+
+Single use is `consume`, a new helper in `packages/cache` over Redis's
+`GETDEL`. Read-then-delete is not single use — two callbacks arriving
+together both read before either deletes, which is the replay the token
+exists to stop.
+
+`unambiguous` moved to `packages/utils` for this, and the quote signature
+now reads the same helper. Both join fields before hashing them, and both
+would otherwise be signing over an ambiguity.
 
 The order is the part worth knowing, because getting it wrong does not fail.
 Shipping is measured against the subtotal less the discount, or a coupon buys
