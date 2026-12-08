@@ -427,6 +427,36 @@ that way; one route that was would be a convention nobody else follows. And
 the route sits under the project, like domains, because a connection
 belongs to one and the path is what says which.
 
+`services/stripe/client.ts` is where this project first talks to Stripe, and
+`connect/exchange.ts` trades a code for an account and asks what it can do.
+
+Written against `fetch` rather than the Stripe SDK. The whole of Connect is
+two requests, and a dependency that size earns its place when intents arrive
+and want its idempotency keys and typed errors — which is a decision to
+revisit at step 7 rather than one to inherit.
+
+The split the client draws is between an answer and the absence of one. A
+4xx is Stripe understanding and refusing, which the caller has words for, so
+it comes back as a value; a timeout, a dropped connection or a 5xx is
+nothing known at all, and those throw as the retryable infrastructure errors
+the catalog already has. A caller that confused them would tell a merchant
+their code was invalid because a data centre was on fire. Every call carries
+a deadline, because `fetch` waits as long as the socket stays open and one
+slow dependency without one is an application that answers nothing.
+
+The exchange keeps the account id and throws the tokens away. Stripe hands
+back an `access_token` and a `refresh_token` for the merchant's account, and
+Connect Standard was chosen precisely so that we never custody those — one
+breach of thousands of merchants' credentials ends the company. With direct
+charges the platform's key and a `Stripe-Account` header are the whole of
+what is needed, so the tokens are not merely unnecessary but a liability
+declined. A test asserts they do not appear in what comes back.
+
+Every field from the account is read defensively, and a missing
+`charges_enabled` reads as "cannot charge" rather than as `undefined` —
+which is falsy today and a payment let through the first time something
+tests it with `!== false`.
+
 `STRIPE_CONNECT_CLIENT_ID` and `STRIPE_CONNECT_STATE_SECRET` are on the
 Studio rather than the renderer. A merchant connects an account from the
 Studio and a published checkout never does, and the renderer holds as few

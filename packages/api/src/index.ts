@@ -8,6 +8,11 @@ export type {
 
 export { withErrorHandling } from "./errors/withErrorHandling"
 
+export { stripeCall } from "./services/stripe/client"
+export type { StripeCall, StripeOutcome } from "./services/stripe/client"
+export { exchangeCode, fetchAccount } from "./services/stripe/connect/exchange"
+export type { ConnectedAccount } from "./services/stripe/connect/exchange"
+
 export { authorizeUrl, connectRedirectUri } from "./services/stripe/connect/authorize"
 export type { AuthorizeOptions } from "./services/stripe/connect/authorize"
 export { startConnect } from "./services/stripe/connect/start"

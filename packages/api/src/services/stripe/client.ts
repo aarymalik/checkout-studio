@@ -1,0 +1,121 @@
+import { Errors } from "@checkout-studio/utils"
+
+/**
+ * Talking to Stripe.
+ *
+ * One place, because every call to Stripe wants the same things — the
+ * platform key, a form-encoded body, a deadline, and the same reading of
+ * what a failure means. Written against `fetch` rather than the Stripe SDK:
+ * the whole of Connect is two requests, and a dependency the size of the SDK
+ * earns its place when intents arrive and want its idempotency keys and
+ * typed errors. Recorded in docs/phases.md so the decision is revisited
+ * rather than inherited.
+ *
+ * ## Refused and unreachable are different answers
+ *
+ * A 4xx is Stripe understanding the request and saying no — a code already
+ * used, a merchant who denied the authorization. The caller has to handle
+ * that and usually has words for it, so it comes back as a value.
+ *
+ * A timeout, a dropped connection or a 5xx is not an answer at all. Nothing
+ * is known about what happened at the far end, the caller can only give up
+ * or try again, and those throw as the retryable infrastructure errors the
+ * catalog already has.
+ *
+ * ## Deadlines, because a hung call is worse than a failed one
+ *
+ * `fetch` waits as long as the socket stays open. A Stripe outage without a
+ * deadline is every request in this process waiting on it, which is how one
+ * slow dependency becomes an application that answers nothing.
+ */
+
+/** Long enough for a slow day at Stripe, short enough that nobody waits on it. */
+const DEFAULT_TIMEOUT_MS = 10_000
+
+export interface StripeCall {
+  /** The full URL. Stripe has two hosts and the caller knows which it wants. */
+  url: string
+  /** The platform's own key. Never a connected account's. */
+  secretKey: string
+  /** Sent form-encoded, which is the only body Stripe's API takes. */
+  form?: Readonly<Record<string, string>>
+  /** The connected account to act as, for the calls that act on one. */
+  account?: string
+  timeoutMs?: number
+}
+
+export type StripeOutcome<T> =
+  | { ok: true; value: T }
+  /** Stripe answered and refused. `code` is its own, when it sent one. */
+  | { ok: false; status: number; code: string | null; message: string }
+
+interface StripeRefusal {
+  error?: { code?: unknown; message?: unknown; error_description?: unknown }
+  error_description?: unknown
+}
+
+function refusalFrom(status: number, body: unknown): StripeOutcome<never> {
+  const parsed = (typeof body === "object" && body !== null ? body : {}) as StripeRefusal
+
+  /*
+   * Two shapes. The API answers `{ error: { code, message } }`; OAuth
+   * answers `{ error, error_description }`, where `error` is a string. A
+   * reader expecting one and given the other reports nothing useful about
+   * the most common failure there is.
+   */
+  const code = typeof parsed.error?.code === "string" ? parsed.error.code : null
+  const message =
+    (typeof parsed.error?.message === "string" ? parsed.error.message : null) ??
+    (typeof parsed.error_description === "string" ? parsed.error_description : null) ??
+    `Stripe refused the request with ${String(status)}`
+
+  return { ok: false, status, code, message }
+}
+
+export async function stripeCall<T>(
+  operation: string,
+  call: StripeCall,
+): Promise<StripeOutcome<T>> {
+  const timeoutMs = call.timeoutMs ?? DEFAULT_TIMEOUT_MS
+
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${call.secretKey}`,
+    "content-type": "application/x-www-form-urlencoded",
+  }
+
+  if (call.account !== undefined) headers["stripe-account"] = call.account
+
+  let response: Response
+
+  try {
+    response = await fetch(call.url, {
+      method: "POST",
+      headers,
+      body: new URLSearchParams(call.form ?? {}).toString(),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+  } catch (error) {
+    /*
+     * A deadline reached and a connection refused are both "we do not know",
+     * and both are worth retrying — but they read differently in a log, and
+     * somebody looking at one wants to know which it was.
+     */
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      throw Errors.infrastructure.timeout(operation, timeoutMs)
+    }
+
+    throw Errors.infrastructure.network(operation)
+  }
+
+  /*
+   * Read before the status is judged. Stripe says why in the body, and a
+   * body left unread is a refusal reported as a number.
+   */
+  const body: unknown = await response.json().catch(() => null)
+
+  if (response.status >= 500) throw Errors.infrastructure.serviceUnavailable("Stripe")
+
+  if (!response.ok) return refusalFrom(response.status, body)
+
+  return { ok: true, value: body as T }
+}
