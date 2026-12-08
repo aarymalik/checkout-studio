@@ -8,6 +8,14 @@ export type {
 
 export { withErrorHandling } from "./errors/withErrorHandling"
 
+export { completeConnect } from "./services/stripe/connect/complete"
+export type {
+  CompleteConnectInput,
+  CompleteConnectOptions,
+  ConnectRefusal,
+  ConnectResult,
+} from "./services/stripe/connect/complete"
+
 export { stripeCall } from "./services/stripe/client"
 export type { StripeCall, StripeOutcome } from "./services/stripe/client"
 export { exchangeCode, fetchAccount } from "./services/stripe/connect/exchange"

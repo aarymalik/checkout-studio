@@ -457,6 +457,30 @@ Every field from the account is read defensively, and a missing
 which is falsy today and a payment let through the first time something
 tests it with `!== false`.
 
+`connect/complete.ts` finishes the flow and `stripeConnectionRepository`
+stores it, which is step 2's storage half. What is left of step 1 is the
+callback route that calls them.
+
+The state is spent before anything else and on every path out, including
+the ones that fail. A state left unspent after a failed attempt is one
+somebody can present again, and the second attempt would arrive with a
+fresh code and no evidence the first went wrong. It is also what says which
+project this is for — nothing in Stripe's callback names one, and a project
+id in the query would be a project id the caller chose.
+
+Nothing is written unless the account could be read. A row holding an id
+and no capabilities is a project that has connected and cannot charge, with
+nothing to say whether that is the account's state or our failure to ask.
+
+Reconnecting replaces every field rather than the changed ones. A merchant
+moving to another Stripe account is ordinary — a new company, a test
+account connected by mistake — and an update naming only what differed
+would leave the old account's capabilities beside the new account's id,
+which reads as able to charge because something else could. `connectedAt`
+is the exception and stays, because it records when the project first had
+an account. A revoked row comes back to active, since reconnecting is how a
+merchant undoes a disconnection.
+
 `STRIPE_CONNECT_CLIENT_ID` and `STRIPE_CONNECT_STATE_SECRET` are on the
 Studio rather than the renderer. A merchant connects an account from the
 Studio and a published checkout never does, and the renderer holds as few
