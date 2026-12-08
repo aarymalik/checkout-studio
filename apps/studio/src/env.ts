@@ -1,4 +1,10 @@
-import { createEnv, NODE_ENVS, stripePublishableKey, stripeSecretKey } from "@checkout-studio/utils"
+import {
+  createEnv,
+  NODE_ENVS,
+  stripeConnectClientId,
+  stripePublishableKey,
+  stripeSecretKey,
+} from "@checkout-studio/utils"
 import { z } from "zod"
 
 /**
@@ -55,6 +61,23 @@ const schema = z
     STRIPE_SECRET_KEY: stripeSecretKey(nodeEnv),
     NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: stripePublishableKey(nodeEnv),
     STRIPE_WEBHOOK_SECRET_BILLING: z.string().min(1),
+
+    /**
+     * Connect, which lives here rather than on the renderer.
+     *
+     * A merchant connects an account from the Studio; a published checkout
+     * never does. The renderer holds as few credentials as it can because
+     * every one of them sits on the path that handles payments.
+     */
+    STRIPE_CONNECT_CLIENT_ID: stripeConnectClientId,
+    /**
+     * Signs the single-use state that makes a Connect callback provable.
+     *
+     * Its own secret rather than the session's. They protect different
+     * things and would be rotated on different days, and a secret reused
+     * across two purposes is one that cannot be rotated for either.
+     */
+    STRIPE_CONNECT_STATE_SECRET: z.string().min(32),
 
     /**
      * Object storage, over the S3 API.

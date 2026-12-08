@@ -407,6 +407,33 @@ exists to stop.
 now reads the same helper. Both join fields before hashing them, and both
 would otherwise be signing over an ambiguity.
 
+`POST /api/projects/:projectId/stripe/connect` starts the flow, answering
+with the authorize URL rather than a redirect — the caller is a button
+making a `fetch`, and a redirect answered to a `fetch` is one the browser
+follows invisibly and the merchant never sees.
+
+The ownership check in `startConnect` is the whole security of the start.
+The state names a project and the callback trusts it, which is what a
+signed single-use token is for, so the moment to establish that the project
+is this merchant's is before a state naming it exists. Without it the flow
+is an invitation — ask for a state naming somebody else's project,
+authorize with your own Stripe account, and their checkouts take money into
+it. The callback could not catch that, because by then the token is exactly
+as valid as an honest one.
+
+Two paths differ from the spec on purpose. stripe-integration.md writes
+`/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
+that way; one route that was would be a convention nobody else follows. And
+the route sits under the project, like domains, because a connection
+belongs to one and the path is what says which.
+
+`STRIPE_CONNECT_CLIENT_ID` and `STRIPE_CONNECT_STATE_SECRET` are on the
+Studio rather than the renderer. A merchant connects an account from the
+Studio and a published checkout never does, and the renderer holds as few
+credentials as it can because every one sits on the path that handles
+payments. The state secret is its own rather than the session's, since a
+secret reused across two purposes cannot be rotated for either.
+
 The order is the part worth knowing, because getting it wrong does not fail.
 Shipping is measured against the subtotal less the discount, or a coupon buys
 free delivery; tax is worked out on the discounted goods and the delivery
