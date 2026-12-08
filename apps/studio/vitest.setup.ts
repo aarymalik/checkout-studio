@@ -16,6 +16,8 @@ Object.assign(process.env, {
   DATABASE_URL: "postgres://localhost:5432/checkout_studio_test",
   REDIS_URL: "redis://localhost:6379",
   AUTH_SESSION_SECRET: "test-session-secret-at-least-32-bytes-long",
+  STRIPE_CONNECT_CLIENT_ID: "ca_testconnect123",
+  STRIPE_CONNECT_STATE_SECRET: "test-connect-state-secret-32-bytes-long",
   RESEND_API_KEY: "re_test_key",
   EMAIL_FROM: "noreply@example.test",
   STRIPE_SECRET_KEY: "sk_test_stripe",

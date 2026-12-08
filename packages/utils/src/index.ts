@@ -31,6 +31,7 @@ export type { SecurityHeaderOptions } from "./security/headers"
 export { slugify, uniqueSlug } from "./text/slug"
 export * from "./errors"
 export {
+  stripeConnectClientId,
   stripeSecretKey,
   stripePublishableKey,
   stripeWebhookSecret,

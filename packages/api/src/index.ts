@@ -8,6 +8,11 @@ export type {
 
 export { withErrorHandling } from "./errors/withErrorHandling"
 
+export { authorizeUrl, connectRedirectUri } from "./services/stripe/connect/authorize"
+export type { AuthorizeOptions } from "./services/stripe/connect/authorize"
+export { startConnect } from "./services/stripe/connect/start"
+export type { ConnectStart, ConnectStartOptions } from "./services/stripe/connect/start"
+
 export { STATE_TTL_SECONDS, consumeState, issueState } from "./services/stripe/connect/state"
 export type { ConnectFlow } from "./services/stripe/connect/state"
 

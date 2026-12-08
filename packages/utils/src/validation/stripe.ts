@@ -34,6 +34,18 @@ export function stripePublishableKey(nodeEnv: NodeEnv) {
     )
 }
 
+/**
+ * The platform's Connect client id.
+ *
+ * Not a secret — it appears in the authorize URL a merchant's browser
+ * follows — but getting it wrong sends every merchant to an authorization
+ * for somebody else's platform, which fails in a way that reads as our bug
+ * rather than as a typo.
+ */
+export const stripeConnectClientId = z
+  .string()
+  .regex(/^ca_[A-Za-z0-9]+$/, "must be a Stripe Connect client id (ca_…)")
+
 export const stripeWebhookSecret = z
   .string()
   .regex(/^whsec_[A-Za-z0-9]+$/, "must be a Stripe webhook signing secret (whsec_…)")
