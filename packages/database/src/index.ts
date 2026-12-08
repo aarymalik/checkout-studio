@@ -16,6 +16,9 @@ export {
 } from "./repositories/checkoutSession"
 export type { OpenCheckoutSession, StoredCheckoutSession } from "./repositories/checkoutSession"
 
+export { stripeConnectionRepository } from "./repositories/stripeConnection"
+export type { ConnectionFacts, StoredStripeConnection } from "./repositories/stripeConnection"
+
 export { couponRepository } from "./repositories/coupon"
 export type { CouponWithUse, StoredCoupon } from "./repositories/coupon"
 
