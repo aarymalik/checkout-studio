@@ -31,6 +31,12 @@ export type { ConnectFlow } from "./services/stripe/connect/state"
 
 export { buildQuote, QUOTE_LIFETIME_MS } from "./services/stripe/pricing/quote"
 export type { QuoteInputs, QuoteOutcome, UnsignedQuote } from "./services/stripe/pricing/quote"
+export { recomputeQuote } from "./services/stripe/pricing/recompute"
+export type {
+  RecomputeInput,
+  RecomputeRefusal,
+  RecomputeResult,
+} from "./services/stripe/pricing/recompute"
 export { hasExpired, signQuote, verifyQuote } from "./services/stripe/pricing/sign"
 export type { QuoteIdentity } from "./services/stripe/pricing/sign"
 
