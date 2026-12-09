@@ -441,6 +441,30 @@ applies is reported as drift rather than as an unpriceable cart, because
 from where the customer stands their discount has gone and the answer is a
 new quote without it.
 
+`intents/create.ts` creates the intent a customer pays against, on the
+merchant's connected account rather than ours — the whole of the direct
+charges decision is one header. The amount comes from a quote this server
+signed and has just priced again, and the browser sends no amount at any
+point.
+
+The idempotency key is the quote id. One quote, one intent, so a customer
+pressing pay twice or a network that swallowed the first answer gets back
+the intent the first attempt created rather than a second authorization
+against their card. The quote id is the right key because it is already
+one-to-one with a priced cart — change anything in the basket and a new
+quote is issued, so a new key follows without anybody remembering to mint
+one.
+
+Only the client secret, the id and the status leave the function. Stripe's
+intent also carries the charge, the customer and the account, and a test
+checks none of them come back.
+
+Writing its tests found a bug in the Stripe client. A success whose body
+could not be read was handed back as a value, with the null typed as
+whatever the caller expected — so a proxy answering 200 with an error page
+would crash somewhere with nothing to say about Stripe. It is a refusal
+now.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
