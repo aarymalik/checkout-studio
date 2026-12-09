@@ -16,6 +16,9 @@ export type {
   ConnectResult,
 } from "./services/stripe/connect/complete"
 
+export { createIntent } from "./services/stripe/intents/create"
+export type { CreateIntentInput, CreatedIntent } from "./services/stripe/intents/create"
+
 export { stripeCall } from "./services/stripe/client"
 export type { StripeCall, StripeOutcome } from "./services/stripe/client"
 export { exchangeCode, fetchAccount } from "./services/stripe/connect/exchange"

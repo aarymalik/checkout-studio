@@ -41,6 +41,15 @@ export interface StripeCall {
   form?: Readonly<Record<string, string>>
   /** The connected account to act as, for the calls that act on one. */
   account?: string
+  /**
+   * Makes a repeat of this call return the first call's answer.
+   *
+   * Stripe remembers one for 24 hours, which is what turns a timeout into a
+   * question rather than a second charge: a retry with the same key gets
+   * the intent the first attempt created, whether or not its answer ever
+   * reached us.
+   */
+  idempotencyKey?: string
   timeoutMs?: number
 }
 
@@ -84,6 +93,7 @@ export async function stripeCall<T>(
   }
 
   if (call.account !== undefined) headers["stripe-account"] = call.account
+  if (call.idempotencyKey !== undefined) headers["idempotency-key"] = call.idempotencyKey
 
   let response: Response
 
@@ -116,6 +126,16 @@ export async function stripeCall<T>(
   if (response.status >= 500) throw Errors.infrastructure.serviceUnavailable("Stripe")
 
   if (!response.ok) return refusalFrom(response.status, body)
+
+  /*
+   * A success whose body could not be read is not a success. Returning the
+   * null as a `T` would be the type lying, and the caller reaching into it
+   * for a field crashes somewhere with nothing to say about Stripe — which
+   * is how a proxy that answered 200 with an error page would surface.
+   */
+  if (body === null) {
+    return { ok: false, status: response.status, code: null, message: "Stripe sent no answer." }
+  }
 
   return { ok: true, value: body as T }
 }

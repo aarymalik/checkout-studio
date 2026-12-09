@@ -17,12 +17,17 @@ const fetchMock = vi.fn()
 
 const CALL = { url: "https://api.stripe.com/v1/accounts/acct_1", secretKey: "sk_test_platform" }
 
+/*
+ * A fresh Response each call. A body can be read once, so one shared
+ * object makes the second call look like a Stripe that answered nothing.
+ */
 function answers(body: unknown, status = 200): void {
-  fetchMock.mockResolvedValue(
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { "content-type": "application/json" },
-    }),
+  fetchMock.mockImplementation(
+    () =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "content-type": "application/json" },
+      }),
   )
 }
 
@@ -78,6 +83,16 @@ describe("making a call", () => {
 
     await stripeCall("op", { ...CALL, account: "acct_2" })
     expect((sent().headers as Record<string, string>)["stripe-account"]).toBe("acct_2")
+  })
+
+  it("sends an idempotency key only when the caller has one", async () => {
+    answers({ id: "pi_1" })
+
+    await stripeCall("op", CALL)
+    expect((sent().headers as Record<string, string>)["idempotency-key"]).toBeUndefined()
+
+    await stripeCall("op", { ...CALL, idempotencyKey: "qt_1" })
+    expect((sent().headers as Record<string, string>)["idempotency-key"]).toBe("qt_1")
   })
 
   it("gives back what Stripe sent", async () => {
@@ -139,6 +154,22 @@ describe("Stripe said no", () => {
       status: 403,
       code: null,
       message: "Stripe refused the request with 403",
+    })
+  })
+
+  it("refuses a success whose body could not be read", async () => {
+    /*
+     * A proxy answering 200 with an error page. Handed back as a value, the
+     * null would be typed as the thing the caller expected and crash on
+     * the first field it reached for.
+     */
+    fetchMock.mockResolvedValue(new Response("<html>hello</html>", { status: 200 }))
+
+    expect(await stripeCall("op", CALL)).toStrictEqual({
+      ok: false,
+      status: 200,
+      code: null,
+      message: "Stripe sent no answer.",
     })
   })
 
