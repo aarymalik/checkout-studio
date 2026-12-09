@@ -421,6 +421,26 @@ authorize with your own Stripe account, and their checkouts take money into
 it. The callback could not catch that, because by then the token is exactly
 as valid as an honest one.
 
+Step 7 has begun with `pricing/recompute.ts`, the last check before anybody
+is charged. The spec is emphatic that this is not a signature check — "not
+merely verified, recomputed from scratch" — because a signature proves a
+quote was not altered and says nothing about a merchant editing a price or a
+coupon running out underneath it.
+
+Three questions in an order that matters. Is it ours, which a tampered quote
+fails and nothing further is worth asking about it. Is it still alive, asked
+before the recomputation so that a stale quote which also drifted is called
+stale, since that is the thing a customer can act on. And does it still say
+what it said, which prices the cart again against the revision being served
+and the coupon as it stands this second.
+
+Everything but the quote's own identity is compared, not the total alone: a
+cart whose lines moved and whose total did not is still a cart nobody agreed
+to, and there is a test of two at half the price. A coupon that no longer
+applies is reported as drift rather than as an unpriceable cart, because
+from where the customer stands their discount has gone and the answer is a
+new quote without it.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
