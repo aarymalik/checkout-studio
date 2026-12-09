@@ -457,9 +457,26 @@ Every field from the account is read defensively, and a missing
 which is falsy today and a payment let through the first time something
 tests it with `!== false`.
 
-`connect/complete.ts` finishes the flow and `stripeConnectionRepository`
-stores it, which is step 2's storage half. What is left of step 1 is the
-callback route that calls them.
+`connect/complete.ts` finishes the flow, `stripeConnectionRepository` stores
+it, and `GET /api/stripe/connect/callback` is where Stripe sends the
+merchant back. **Step 1 is done.** What remains of step 2 is the
+`account.updated` sync, which needs the webhook endpoint in step 13.
+
+The callback redirects rather than answering JSON, because Stripe sends the
+browser here and whatever it answers is what the merchant looks at — the
+opposite of the authorize route next door, whose caller is a button. It
+requires no session, deliberately: the state is the proof, it was minted for
+one user and one project, and a browser away at Stripe long enough for a
+cookie to lapse would otherwise lose a successful authorization for no
+reason.
+
+Four checks can fail and the browser is told one of three words. Whether a
+state was unknown, spent, expired or wrongly signed are four facts somebody
+probing this would like, and they are all "expired" here; the distinction
+goes to the log, where a rejected state is a warning and a merchant pressing
+cancel is not. An account that connected and cannot charge yet is reported
+as incomplete rather than as a failure, because that is how a first-time
+onboarding ends.
 
 The state is spent before anything else and on every path out, including
 the ones that fail. A state left unspent after a failed attempt is one
