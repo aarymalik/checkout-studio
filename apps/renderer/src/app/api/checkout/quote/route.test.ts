@@ -296,7 +296,7 @@ describe("coupons", () => {
   it("looks one up against the project, which the request does not name", async () => {
     await POST(ask({ ...CART, selections: { ...CART.selections, couponCode: "SAVE10" } }))
 
-    expect(findForQuote).toHaveBeenCalledWith("proj_1", "SAVE10")
+    expect(findForQuote).toHaveBeenCalledWith("proj_1", "SAVE10", expect.any(Date))
   })
 
   it("answers a refused code with words about the code, and not as a failure", async () => {

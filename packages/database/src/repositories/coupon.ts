@@ -30,6 +30,11 @@ import { prisma } from "../client"
  * until the job that does that exists — or on the day it is late — an expired
  * hold must not keep a coupon out of use. Counting by the clock rather than
  * by the status makes this right whether or not anything swept.
+ *
+ * The clock is the caller's, as `hold`'s is. Two notions of now inside one
+ * repository is how a count and the thing it is counted against come to
+ * disagree, and the first symptom would be a coupon that is used up
+ * according to one query and available according to the other.
  */
 
 export interface StoredCoupon {
@@ -67,7 +72,121 @@ const COLUMNS = {
   active: true,
 } as const
 
+/**
+ * How long a redemption is held before it is released.
+ *
+ * docs/stripe-integration.md: "a customer who abandons after applying a
+ * coupon holds a redemption for at most 30 minutes, and never consumes one".
+ * Long enough to finish paying, short enough that an abandoned basket does
+ * not keep a limited coupon out of circulation for the afternoon.
+ */
+export const HOLD_MINUTES = 30
+
+export interface HeldRedemption {
+  id: string
+  heldUntil: Date
+}
+
+export interface HoldInput {
+  couponId: string
+  /** Which attempt at a checkout this hold belongs to. */
+  checkoutSessionId: string
+  now: Date
+}
+
 export const couponRepository = {
+  /**
+   * Takes one of a coupon's redemptions, or finds there are none left.
+   *
+   * ## Why a transaction is not enough on its own
+   *
+   * Two customers presenting the last redemption would both count one
+   * remaining and both insert: Postgres's default isolation lets two
+   * transactions read the same rows and neither see the other's write. The
+   * count is only authoritative if nothing can change underneath it, so the
+   * coupon's own row is locked first and every other hold for that coupon
+   * waits behind it.
+   *
+   * The lock is on the coupon rather than on the redemptions because the
+   * thing being protected is the count, and rows that do not exist yet
+   * cannot be locked.
+   *
+   * ## It is idempotent per attempt
+   *
+   * An intent is idempotent on its quote, so a customer pressing pay twice
+   * gets one intent — and would, without this, have taken two redemptions on
+   * the way to it. A session that already holds this coupon keeps the hold
+   * it has, with its clock restarted, rather than taking another.
+   *
+   * Null means there are none left. The caller prices the cart again without
+   * the coupon rather than charging for a discount nobody can have.
+   */
+  async hold(input: HoldInput): Promise<HeldRedemption | null> {
+    return prisma.$transaction(async (tx) => {
+      /*
+       * `FOR UPDATE` is the whole of the correctness here. Everything below
+       * is a count and an insert, and both are only true while nothing else
+       * is counting the same rows.
+       */
+      const locked = await tx.$queryRaw<{ maxRedemptions: number | null }[]>`
+        SELECT "maxRedemptions" FROM "Coupon" WHERE id = ${input.couponId} FOR UPDATE
+      `
+
+      const coupon = locked[0]
+      if (coupon === undefined) return null
+
+      const heldUntil = new Date(input.now.getTime() + HOLD_MINUTES * 60_000)
+
+      const existing = await tx.couponRedemption.findFirst({
+        where: {
+          couponId: input.couponId,
+          checkoutSessionId: input.checkoutSessionId,
+          status: { in: ["held", "redeemed"] },
+        },
+        select: { id: true, status: true },
+      })
+
+      if (existing !== null) {
+        /*
+         * Already redeemed means the payment went through; its clock is not
+         * restarted, because it is no longer a hold.
+         */
+        if (existing.status === "redeemed") {
+          return { id: existing.id, heldUntil: input.now }
+        }
+
+        const refreshed = await tx.couponRedemption.update({
+          where: { id: existing.id },
+          data: { heldUntil },
+          select: { id: true, heldUntil: true },
+        })
+
+        return refreshed
+      }
+
+      if (coupon.maxRedemptions !== null) {
+        const taken = await tx.couponRedemption.count({
+          where: {
+            couponId: input.couponId,
+            OR: [{ status: "redeemed" }, { status: "held", heldUntil: { gt: input.now } }],
+          },
+        })
+
+        if (taken >= coupon.maxRedemptions) return null
+      }
+
+      return tx.couponRedemption.create({
+        data: {
+          couponId: input.couponId,
+          checkoutSessionId: input.checkoutSessionId,
+          status: "held",
+          heldUntil,
+        },
+        select: { id: true, heldUntil: true },
+      })
+    })
+  },
+
   /**
    * The coupon a customer typed, with how many times it has been used.
    *
@@ -85,7 +204,7 @@ export const couponRepository = {
    * The write path does not exist yet, and when it does it should store codes
    * folded so the constraint means what the documentation says.
    */
-  async findForQuote(projectId: string, code: string): Promise<CouponWithUse | null> {
+  async findForQuote(projectId: string, code: string, now: Date): Promise<CouponWithUse | null> {
     const trimmed = code.trim()
     if (trimmed === "") return null
 
@@ -100,7 +219,7 @@ export const couponRepository = {
     const redemptions = await prisma.couponRedemption.count({
       where: {
         couponId: coupon.id,
-        OR: [{ status: "redeemed" }, { status: "held", heldUntil: { gt: new Date() } }],
+        OR: [{ status: "redeemed" }, { status: "held", heldUntil: { gt: now } }],
       },
     })
 
