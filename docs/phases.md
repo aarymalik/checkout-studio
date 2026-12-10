@@ -465,6 +465,31 @@ whatever the caller expected — so a proxy answering 200 with an error page
 would crash somewhere with nothing to say about Stripe. It is a refusal
 now.
 
+`couponRepository.hold` takes a redemption, which is where the advisory
+count from the quote becomes authoritative. A transaction alone would not
+do it: Postgres's default isolation lets two transactions read the same
+rows and neither see the other's write, so two customers presenting the
+last redemption would both count one remaining and both insert. The
+coupon's own row is locked with `FOR UPDATE` first and every other hold for
+that coupon waits behind it. The lock is on the coupon rather than on the
+redemptions because the thing being protected is a count, and rows that do
+not exist yet cannot be locked.
+
+It is tested by running holds concurrently against a real database rather
+than by asserting the mechanism exists — two customers against one
+redemption, and ten against five. Removing the `FOR UPDATE` makes both
+fail, which is what says the lock is load-bearing.
+
+The hold is idempotent per attempt. An intent is idempotent on its quote,
+so a customer pressing pay twice gets one intent — and would, without this,
+have taken two redemptions on the way to it. A session that already holds
+the coupon keeps the hold it has with its clock restarted; one that has
+already been redeemed keeps its clock, because a payment is not a hold.
+
+`findForQuote` now takes a clock, as `hold` does. Two notions of now inside
+one repository is how a count and the thing it is counted against come to
+disagree, and this was found by a test that mixed them.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And

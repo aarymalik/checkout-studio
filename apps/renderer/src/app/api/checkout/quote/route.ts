@@ -171,7 +171,7 @@ export async function POST(request: Request): Promise<Response> {
   const coupon =
     selections.couponCode === undefined || selections.couponCode.trim() === ""
       ? null
-      : await couponRepository.findForQuote(revision.projectId, selections.couponCode)
+      : await couponRepository.findForQuote(revision.projectId, selections.couponCode, now)
 
   const outcome = buildQuote({
     schema: revision.document,

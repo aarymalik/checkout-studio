@@ -19,8 +19,8 @@ export type { OpenCheckoutSession, StoredCheckoutSession } from "./repositories/
 export { stripeConnectionRepository } from "./repositories/stripeConnection"
 export type { ConnectionFacts, StoredStripeConnection } from "./repositories/stripeConnection"
 
-export { couponRepository } from "./repositories/coupon"
-export type { CouponWithUse, StoredCoupon } from "./repositories/coupon"
+export { HOLD_MINUTES, couponRepository } from "./repositories/coupon"
+export type { CouponWithUse, HeldRedemption, HoldInput, StoredCoupon } from "./repositories/coupon"
 
 export { pageRepository, DraftConflictError } from "./repositories/page"
 export type { StoredDocument } from "./repositories/page"
