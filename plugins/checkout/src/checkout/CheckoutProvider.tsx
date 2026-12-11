@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
 import type { ReactElement, ReactNode } from "react"
 
+import type { PaymentSurface } from "./payment"
 import type { CartItem, CheckoutDataSource, Quote, QuoteProblem, Selections } from "./source"
 
 /**
@@ -48,6 +49,14 @@ export interface CheckoutState {
    * typed. It is cleared when a coupon is applied or one succeeds.
    */
   rejectedCoupon: RejectedCoupon | null
+  /**
+   * Where payment fields come from, or undefined where there are none.
+   *
+   * On the state rather than reached for separately, so that a component
+   * asking "can this checkout take money" asks the same object it asks
+   * everything else.
+   */
+  payment: PaymentSurface | undefined
   setQuantity: (nodeId: string, quantity: number) => void
   toggleBump: (nodeId: string, accepted: boolean) => void
   applyCoupon: (code: string) => void
@@ -83,6 +92,15 @@ export interface CheckoutProviderProps {
    * memory. This provider cannot tell which it has, which is the point.
    */
   source: CheckoutDataSource
+  /**
+   * Where the payment fields come from, when this application has any.
+   *
+   * Absent is a real answer rather than a missing one: the editor's canvas,
+   * a preview and a gallery all render checkouts that cannot take money,
+   * and the Payment Element says so explicitly rather than drawing an
+   * empty space somebody would read as still loading.
+   */
+  payment?: PaymentSurface
   /** What is in the cart before the customer touches anything. */
   initialItems?: readonly CartItem[]
 }
@@ -90,6 +108,7 @@ export interface CheckoutProviderProps {
 export function CheckoutProvider({
   children,
   source,
+  payment,
   initialItems = [],
 }: CheckoutProviderProps): ReactElement {
   const [selections, setSelections] = useState<Selections>({ items: initialItems, bumps: [] })
@@ -304,6 +323,7 @@ export function CheckoutProvider({
       stale,
       problem,
       rejectedCoupon,
+      payment,
       setQuantity,
       toggleBump,
       applyCoupon,
@@ -316,6 +336,7 @@ export function CheckoutProvider({
       stale,
       problem,
       rejectedCoupon,
+      payment,
       setQuantity,
       toggleBump,
       applyCoupon,

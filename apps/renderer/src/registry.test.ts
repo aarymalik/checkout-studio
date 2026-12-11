@@ -56,6 +56,7 @@ describe("the published registry", () => {
       // Both read a quote that lands after the page does; the selector also
       // changes the cart.
       "checkout.shipping-selector",
+      "checkout.payment-element",
       "checkout.tax-summary",
       // It reads a clock that keeps moving. The trust components and the
       // progress bar beside it do not, and ship nothing.
@@ -101,6 +102,15 @@ describe("the published registry", () => {
       // Both read a quote that lands after the page does; the selector also
       // changes the cart.
       "checkout.shipping-selector",
+      /*
+       * It reads a quote that arrives after the page, and what it eventually
+       * draws is somebody typing a card number. It is also the one component
+       * that must not render a plausible fallback — a checkout that looks
+       * functional and cannot take money is worse than one that says so —
+       * and which of those to show is decided in the browser, from whether
+       * the application supplied anywhere for payment fields to come from.
+       */
+      "checkout.payment-element",
       "checkout.tax-summary",
       // It reads a clock that keeps moving. The trust components and the
       // progress bar beside it do not, and ship nothing.

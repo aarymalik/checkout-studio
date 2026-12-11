@@ -730,6 +730,30 @@ export const COMPONENT_CASES: readonly ComponentCase[] = [
       ),
   },
   {
+    id: "payment-unavailable",
+    covers: ["checkout.payment-element"],
+    /*
+     * Photographed in its unavailable state, which is not a limitation of
+     * the gallery but the honest picture of it. A Payment Element needs
+     * Stripe.js, a client secret and a connected account — three things the
+     * gallery does not have and should not pretend to — and
+     * stripe-integration.md says this component "never degrades silently"
+     * precisely so that a page without them says so.
+     *
+     * So this is the state a merchant sees on a canvas, in a preview, and
+     * on any page where the shop cannot take money. The one with Stripe's
+     * own fields in it belongs to whatever can photograph Stripe.
+     */
+    document: () =>
+      pageOf(
+        [
+          { id: "section", type: "core.section", children: ["pay"] },
+          { id: "pay", type: "checkout.payment-element" },
+        ],
+        ["section"],
+      ),
+  },
+  {
     id: "trust",
     covers: ["checkout.trust-badges", "checkout.guarantee-box"],
     /*
