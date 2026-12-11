@@ -8,6 +8,7 @@ import { guaranteeBox } from "./components/guarantee-box/definition"
 import { shippingSelector } from "./components/shipping-selector/definition"
 import { taxSummary } from "./components/tax-summary/definition"
 import { orderBump } from "./components/order-bump/definition"
+import { paymentElement } from "./components/payment-element/definition"
 import { coupon } from "./components/coupon/definition"
 import { productCard } from "./components/product-card/definition"
 import { productList } from "./components/product-list/definition"
@@ -35,6 +36,7 @@ export const checkout: Plugin = {
     api.registerComponent(coupon)
     api.registerComponent(orderBump)
     api.registerComponent(shippingSelector)
+    api.registerComponent(paymentElement)
     api.registerComponent(taxSummary)
     api.registerComponent(trustBadges)
     api.registerComponent(guaranteeBox)
@@ -49,11 +51,13 @@ export {
   orderSummary,
   coupon,
   orderBump,
+  paymentElement,
   shippingSelector,
   taxSummary,
   trustBadges,
   guaranteeBox,
 }
 export { CheckoutProvider, useCheckout } from "./checkout/CheckoutProvider"
+export type { PaymentSurface, PaymentSurfaceProps } from "./checkout/payment"
 export type { CheckoutProviderProps, CheckoutState } from "./checkout/CheckoutProvider"
 export { formatMoney } from "./checkout/money"

@@ -517,6 +517,31 @@ was signed against a session and a new one could not verify it.
 The browser gets a client secret and nothing else. It already knows the
 total, because it is holding the quote.
 
+The Payment Element is step 9's first half. What it does **not** do is talk
+to Stripe: loading Stripe.js, holding a client secret and building an
+appearance from the theme are the application's, through a `PaymentSurface`
+the provider is given — the same seam as `CheckoutDataSource` and for the
+same reason. The plugin owns where the fields sit, what the merchant may
+style, and what is shown when there are none.
+
+That last part is the whole design. stripe-integration.md: "Every other
+component may render a fallback. This one shows an explicit unavailable
+state, because a checkout that looks functional but cannot take money is
+worse than one that says so." Every other component here draws something
+plausible with no data — a Product Card falls back to the authored price —
+and doing that would leave a page with a total, a basket and an empty space
+where paying happens, which reads as still loading.
+
+So there are three states and the difference between two of them matters.
+Unavailable means there is nowhere for fields to come from: Stripe is not
+connected, or the application does not do payments at all, which is true of
+the canvas, a preview and the gallery. Waiting means there is somewhere and
+no total yet. They are a different colour as well as different words,
+because a customer sees one before they read the other.
+
+The component gallery photographs the unavailable state deliberately, since
+the gallery is one of the applications that cannot take money.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
@@ -729,8 +754,8 @@ The rest of what mentions Stripe is groundwork from other phases: secret-key
 validation in `packages/utils/src/validation/stripe.ts`, key redaction in the
 logger and in the export, and the CSP allowance for `js.stripe.com`.
 
-Step 9 in particular has not been started, so `checkout.payment-element` does
-not exist. The type is referenced by name in
+Step 9 has begun: `checkout.payment-element` exists now, which unblocks the
+two Phase 16 items that were waiting on it. The type is referenced by name in
 `plugins/core-embed/src/validators.ts`, in `packages/schema`'s theme slots and
 in `docs/component-library.md`, and the checkout plugin ships nine components
 without it. Anything that has to find a Payment Element on a page currently
