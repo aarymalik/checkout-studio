@@ -490,6 +490,33 @@ already been redeemed keeps its clock, because a payment is not a hold.
 one repository is how a count and the thing it is counted against come to
 disagree, and this was found by a test that mixed them.
 
+`POST /api/checkout/intent` runs the whole payment path in one request,
+and **step 7 is done**. The order is the point rather than an
+implementation detail: resolve the revision, resolve the session, check the
+connection, recompute the quote, hold the coupon, create the intent.
+
+The hold sits after the recomputation so a quote that has drifted never
+takes a redemption on its way to being refused, and before the intent so
+nobody is charged for a discount that has gone. If the intent then fails
+the hold is left standing and expires in half an hour, which is the
+designed behaviour rather than a leak — releasing it would free a
+redemption the customer may be about to retry into.
+
+The connection is checked for `chargesEnabled` before Stripe is called. A
+merchant who connected and never finished onboarding has a row and cannot
+take money, and asking Stripe would get the same answer more slowly and
+phrased as their problem. `findForCheckout` is the public lookup for this,
+not tenant-scoped like the published pages and coupons it sits beside, and
+a revoked connection answers null — the row survives a disconnection
+because orders reference it, and a checkout must not go on charging
+against one a merchant has taken back.
+
+Unlike quoting, a missing session is refused rather than opened. The quote
+was signed against a session and a new one could not verify it.
+
+The browser gets a client secret and nothing else. It already knows the
+total, because it is holding the quote.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
