@@ -108,6 +108,25 @@ export const stripeConnectionRepository = {
     })
   },
 
+  /**
+   * The connection a checkout charges against, or null.
+   *
+   * Not tenant-scoped, like the published pages and the coupons it sits
+   * beside. A customer paying has no account, and the project id comes off
+   * the published revision the renderer already resolved rather than off
+   * the request.
+   *
+   * A revoked connection answers null. The row survives a disconnection
+   * because the orders taken through it still reference the account, and a
+   * checkout must not go on charging against one a merchant has taken back.
+   */
+  async findForCheckout(projectId: string): Promise<StoredStripeConnection | null> {
+    return prisma.stripeConnection.findFirst({
+      where: { projectId, status: "active", project: { deletedAt: null } },
+      select: COLUMNS,
+    })
+  },
+
   /** The project's connection, or null. Scoped to the owner. */
   async find(tenant: TenantContext): Promise<StoredStripeConnection | null> {
     const projectId = requireProject(tenant, "StripeConnection")

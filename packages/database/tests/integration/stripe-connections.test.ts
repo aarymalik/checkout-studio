@@ -194,3 +194,45 @@ describe("reading one back", () => {
     expect((await stripeConnectionRepository.find(second))?.stripeAccountId).toBe("acct_2")
   })
 })
+
+describe("the connection a checkout charges against", () => {
+  it("is found without a user, because a customer has none", async () => {
+    const tenant = await aProject()
+    await stripeConnectionRepository.connect(tenant, ACCOUNT, NOW)
+
+    const found = await stripeConnectionRepository.findForCheckout(tenant.projectId)
+
+    expect(found?.stripeAccountId).toBe("acct_1")
+  })
+
+  it("is nothing for a project that never connected", async () => {
+    const tenant = await aProject()
+
+    expect(await stripeConnectionRepository.findForCheckout(tenant.projectId)).toBeNull()
+  })
+
+  it("is nothing once the merchant has taken the account back", async () => {
+    /*
+     * The row survives a disconnection, because orders taken through it
+     * still reference the account. A checkout must not go on charging
+     * against one.
+     */
+    const tenant = await aProject()
+    await stripeConnectionRepository.connect(tenant, ACCOUNT, NOW)
+    await prisma.stripeConnection.update({
+      where: { projectId: tenant.projectId },
+      data: { status: "revoked" },
+    })
+
+    expect(await stripeConnectionRepository.findForCheckout(tenant.projectId)).toBeNull()
+  })
+
+  it("carries whether the account can actually charge", async () => {
+    const tenant = await aProject()
+    await stripeConnectionRepository.connect(tenant, { ...ACCOUNT, chargesEnabled: false }, NOW)
+
+    expect(
+      (await stripeConnectionRepository.findForCheckout(tenant.projectId))?.chargesEnabled,
+    ).toBe(false)
+  })
+})
