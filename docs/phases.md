@@ -554,6 +554,28 @@ a retry is safe; whether to retry is the customer's, through a button they
 press. A payment that silently tried again would be a second spinner for
 the same card with no way to stop it.
 
+`checkout/PaymentFields.tsx` is the surface itself, and **step 9's
+components are done**. It mounts Stripe's element by hand rather than
+through `@stripe/react-stripe-js`, because that package wants a promise of
+a Stripe instance to hand an `<Elements>` provider and `deferStripe` is not
+one — it is a state machine that waits for the customer to look like they
+need Stripe.js before fetching it, which is the whole of step 10. Wrapping
+it would either load eagerly and undo that or need an adapter between two
+shapes that disagree. One element, one mount, one unmount.
+
+The intent is created when somebody pays rather than when the field
+appears. Stripe's deferred mode takes an amount and a currency up front and
+the intent at confirmation, which is the right way round: an intent is
+created for one amount, so creating it on mount would leave a stale one
+behind every time the basket changed — and changing a basket is what a
+checkout is for. It also puts the intent where the server already wants it,
+since the quote is recomputed at intent creation and that is a check worth
+making at the moment of paying.
+
+A changed total updates the element rather than replacing it, because
+`elements.update` keeps what the customer has typed and a rebuild would
+empty a half-filled card field because somebody added a gift wrap.
+
 The session id the payment needs is readable from the renderer's own
 `checkoutSource` rather than added to `CheckoutDataSource`. A component
 rendering a total has no business with a session, and the plugin's seam
