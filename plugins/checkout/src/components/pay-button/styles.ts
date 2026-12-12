@@ -27,11 +27,22 @@ export const PAY_BUTTON_STYLES: Readonly<Record<string, StyleProperties>> = {
 
   /*
    * Nothing to pay with. A background colour of our own means the browser's
-   * own disabled rendering never applies, so without this the button looks
-   * exactly as pressable as a working one — which the gallery screenshot is
-   * what showed.
+   * own disabled rendering never applies, so without a rule here the button
+   * looks exactly as pressable as a working one — which the gallery
+   * screenshot is what showed.
+   *
+   * The theme's muted pair rather than an opacity. Dimming the whole button
+   * dims the label with it, and a disabled control is still a control
+   * somebody has to be able to read. It also keeps this state visibly
+   * different from paying, which is the dimmed primary below — the two are
+   * unpressable for different reasons and a customer should not have to
+   * work out which.
    */
-  "button:disabled": { opacity: "0.5", cursor: "not-allowed" },
+  "button:disabled": {
+    backgroundColor: "{colors.surface-subtle}",
+    color: "{colors.foreground-muted}",
+    cursor: "not-allowed",
+  },
 
   /*
    * Paying. Dimmed and showing a wait cursor, and still exactly where it
