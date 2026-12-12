@@ -8,11 +8,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 const built = vi.hoisted(() => vi.fn())
 const fieldsBuilt = vi.hoisted(() => vi.fn())
 
+/*
+ * A session that does not exist yet. The first quote is what issues one, so
+ * at the moment the page mounts there is none — which is the state a
+ * configuration that read the value instead of keeping the function would
+ * be stuck with for ever.
+ */
+let issued: string | undefined
+
 vi.mock("./source", () => ({
   checkoutSource: (pageId: string) => {
     built(pageId)
 
-    return { quote: vi.fn() }
+    return { quote: vi.fn(), sessionId: () => (issued === undefined ? undefined : issued + pageId) }
   },
 }))
 
@@ -76,6 +84,7 @@ function prefers(scheme: "dark" | "light"): void {
 beforeEach(() => {
   vi.clearAllMocks()
   prefers("light")
+  issued = undefined
 })
 
 afterEach(() => {
@@ -246,5 +255,42 @@ describe("dressing Stripe to match the page", () => {
     prefers("dark")
 
     expect(schemeOf(undefined)).toBe("dark")
+  })
+})
+
+describe("what the fields are told about the page", () => {
+  function configOf(): Record<string, unknown> {
+    render(
+      <Checkout pageId="page_9" payment={paymentOf("light")}>
+        <Probe />
+      </Checkout>,
+    )
+
+    return fieldsBuilt.mock.calls[0]?.[0] as Record<string, unknown>
+  }
+
+  it("names the page being paid for", () => {
+    expect(configOf()["pageId"]).toBe("page_9")
+  })
+
+  it("hands over the source's own session, read when it is needed", () => {
+    /*
+     * The function and not its value. The first quote is what issues a
+     * session and the fields are built before it arrives, so a value taken
+     * now would be undefined for the life of the page.
+     */
+    const read = configOf()["sessionId"] as () => string | undefined
+
+    expect(read()).toBeUndefined()
+
+    issued = "ses_"
+
+    expect(read()).toBe("ses_page_9")
+  })
+
+  it("names the url a redirected payment comes back to", () => {
+    // A bank takes the customer away and has to return them somewhere, and
+    // the only url this component can know is the one it is rendered at.
+    expect(configOf()["returnUrl"]).toBe(window.location.href)
   })
 })

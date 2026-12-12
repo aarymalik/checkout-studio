@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import { CheckoutProvider, useCheckout } from "../src/checkout/CheckoutProvider"
 import type { Payer, PaymentOutcome, PaymentSurface } from "../src/checkout/payment"
-import type { CheckoutDataSource, Quote } from "../src/checkout/source"
+import type { CheckoutDataSource, Quote, Selections } from "../src/checkout/source"
 import { paymentElement } from "../src/components/payment-element/definition"
 import { nodeOf } from "./support"
 
@@ -39,6 +39,9 @@ function priced(): CheckoutDataSource {
 }
 
 const PAID: PaymentOutcome = { outcome: "paid", intentId: "pi_1" }
+
+/** These tests are about the registration, not what is in the basket. */
+const EMPTY: Selections = { items: [], bumps: [] }
 
 /** Fields that offer a way to pay as soon as they are on the page. */
 function fieldsThat(payer: Payer): PaymentSurface {
@@ -140,7 +143,7 @@ function Mounted({ fields }: { fields: PaymentSurface }): ReactElement | null {
 
   if (state === null) return null
 
-  return <Fields quote={quoteOf()} register={state.registerPayer} />
+  return <Fields quote={quoteOf()} selections={EMPTY} register={state.registerPayer} />
 }
 
 function checkout(payment: PaymentSurface): ReactElement {
@@ -402,6 +405,34 @@ describe("one set of fields replacing another", () => {
 })
 
 describe("the Payment Element on a real page", () => {
+  it("hands the surface the checkout's own basket", async () => {
+    const Pay = paymentElement.renderer
+    const Showing: PaymentSurface = ({ selections }) => (
+      <p data-testid="basket">{JSON.stringify(selections.items)}</p>
+    )
+
+    render(
+      <CheckoutProvider
+        source={priced()}
+        payment={Showing}
+        initialItems={[{ nodeId: "prod", quantity: 2 }]}
+      >
+        <Pay
+          node={nodeOf("checkout.payment-element", { id: "pay" })}
+          props={paymentElement.defaultProps}
+          className="ck-payment"
+          mode="published"
+        >
+          {null}
+        </Pay>
+      </CheckoutProvider>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId("basket")).toHaveTextContent('"quantity":2')
+    })
+  })
+
   it("hands the surface the checkout's own registration", async () => {
     /*
      * Through the component rather than past it. The surface is given
