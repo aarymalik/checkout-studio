@@ -5,6 +5,7 @@ import type { Metadata } from "next"
 import type { ReactElement } from "react"
 
 import { Checkout } from "../../../checkout/Checkout"
+import { paymentFor } from "../../../checkout/connection"
 import { registry } from "../../../registry"
 import { resolvePage } from "../../../published"
 
@@ -49,6 +50,13 @@ export default async function PublishedPage({ params }: RouteParams): Promise<Re
 
   if (page === null) notFound()
 
+  /*
+   * Looked up only when the page has somewhere to take a payment, so a
+   * landing page does not spend a query on a Stripe account it will never
+   * use.
+   */
+  const payment = await paymentFor(page)
+
   if (page.degraded) {
     // Serving an older revision than the one that was published. The customer
     // gets a working checkout; we get told, because nobody would otherwise
@@ -57,7 +65,7 @@ export default async function PublishedPage({ params }: RouteParams): Promise<Re
   }
 
   return (
-    <Checkout pageId={page.pageId}>
+    <Checkout pageId={page.pageId} {...(payment === undefined ? {} : { payment })}>
       <CheckoutRenderer
         schema={page.document}
         theme={page.theme}

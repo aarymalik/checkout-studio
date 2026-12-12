@@ -554,8 +554,7 @@ a retry is safe; whether to retry is the customer's, through a button they
 press. A payment that silently tried again would be a second spinner for
 the same card with no way to stop it.
 
-`checkout/PaymentFields.tsx` is the surface itself, and **step 9's
-components are done**. It mounts Stripe's element by hand rather than
+`checkout/PaymentFields.tsx` is the surface itself. It mounts Stripe's element by hand rather than
 through `@stripe/react-stripe-js`, because that package wants a promise of
 a Stripe instance to hand an `<Elements>` provider and `deferStripe` is not
 one — it is a state machine that waits for the customer to look like they
@@ -580,6 +579,38 @@ The session id the payment needs is readable from the renderer's own
 `checkoutSource` rather than added to `CheckoutDataSource`. A component
 rendering a total has no business with a session, and the plugin's seam
 stays unaware one exists.
+
+`checkout/connection.ts` is what finally connects the two halves, and
+**step 9's card field now appears on a published page**. The page asks
+`paymentFor`, which answers with the merchant's account and the platform's
+publishable key, or with nothing.
+
+Nothing is a real answer and the common one, which is why the order of its
+two checks is the only interesting thing about it. The document is scanned
+for a Payment Element first, by `takesPayment`, and the connection is
+looked up only if one is there. Most published pages are not checkouts — a
+landing page, a thank-you page — and every one of them would otherwise
+spend a query on a Stripe account it will never use. The scan is free by
+comparison: the nodes are a flat map already in memory, parsed a moment ago
+to render the page.
+
+`chargesEnabled` is checked here as well as at intent creation, and for a
+better reason than symmetry. A merchant who authorized and stopped halfway
+through onboarding has a row and cannot take money; without this the
+customer finds that out at the moment they press pay, having filled in a
+card for nothing. With it they are told before they start.
+
+Which half of the theme Stripe is dressed in is decided on the client, in a
+lazy initialiser, because `auto` means the page follows the visitor and only
+the visitor's browser knows what that is. Resolved once on mount rather than
+watched: a Payment Element that restyled itself mid-payment because
+somebody's laptop reached sunset would be worse than one that is briefly the
+wrong shade.
+
+The preview route is deliberately not wired. It renders the document without
+a `Checkout` wrapper, so a preview shows the unavailable state — which is
+what it should show, since a preview is one of the applications that cannot
+take money.
 
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned

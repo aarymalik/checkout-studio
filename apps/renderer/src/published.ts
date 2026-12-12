@@ -61,6 +61,8 @@ export interface ResolvedPage extends ReadRevision {
    * the row means the two cannot drift.
    */
   pageId: string
+  /** Whose page it is, which is how its Stripe connection is found. */
+  projectId: string
   /**
    * The URLs for the assets this page names.
    *
@@ -216,6 +218,7 @@ async function resolve(published: PublishedPage | null): Promise<ResolvedPage | 
   return {
     ...chosen.revision,
     pageId: chosen.source.pageId,
+    projectId: chosen.source.projectId,
     resolveAsset: await resolverFor(chosen.source, chosen.revision.document),
   }
 }
@@ -313,6 +316,7 @@ export async function resolvePreview(token: string): Promise<ResolvedPage | null
     theme,
     title: page.title,
     pageId,
+    projectId: page.projectId,
     /* A draft is not a revision and has no id; the page's stands in for logs. */
     revisionId: pageId,
     degraded: false,
