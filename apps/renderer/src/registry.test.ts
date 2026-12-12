@@ -1,3 +1,6 @@
+import { defaultTheme } from "@checkout-studio/schema"
+import type { StyleProperties } from "@checkout-studio/schema"
+import { resolveValue } from "@checkout-studio/renderer"
 import { describe, expect, it } from "vitest"
 
 import { host, registry } from "./registry"
@@ -125,5 +128,80 @@ describe("the published registry", () => {
       // progress bar beside it do not, and ship nothing.
       "marketing.countdown",
     ])
+  })
+})
+
+/**
+ * Every token a component's styles name, against a real theme.
+ *
+ * A reference that names nothing is dropped rather than reported: the
+ * declaration simply does not reach the page, the rule beneath it stands,
+ * and what a merchant sees is a component that looks almost right. The
+ * Payment Element shipped in that state for two phases — a waiting panel
+ * with no fill and an unavailable one with no background — and the thing
+ * that eventually noticed was a screenshot, which is late and lucky.
+ *
+ * `resolveValue` is what the stylesheet itself calls, rather than
+ * `resolveToken` beside it. The difference matters: a reference may name a
+ * group rather than a value — `{typography.fontFamily.body}` is a family
+ * and its weights — and the stylesheet emits a `var()` that the browser
+ * follows the rest of the way. Checking for a scalar would fail every core
+ * component for being correct.
+ */
+const REFERENCE = /\{([a-zA-Z0-9_.-]+)\}/g
+
+function referencesIn(styles: unknown): string[] {
+  /*
+   * A definition may compute its descendant styles from the node instead of
+   * declaring them, and a function cannot be read without one to call it
+   * with. Those components are outside this guard, which is worth knowing
+   * rather than worth pretending about.
+   */
+  if (typeof styles !== "object" || styles === null) return []
+
+  return Object.values(styles as Record<string, StyleProperties>).flatMap((declarations) =>
+    Object.values(declarations).flatMap((value) =>
+      typeof value === "string" ? [...value.matchAll(REFERENCE)].map((match) => match[1]!) : [],
+    ),
+  )
+}
+
+describe("the tokens components name", () => {
+  it("all resolve against a real theme", () => {
+    const unresolved: string[] = []
+
+    for (const type of registry.types()) {
+      const definition = registry.get(type)
+      const named = [
+        ...referencesIn(definition?.descendantStyles),
+        ...referencesIn(
+          definition?.defaultStyles === undefined ? undefined : { self: definition.defaultStyles },
+        ),
+      ]
+
+      for (const path of named) {
+        /* A merchant's own colour, which only their theme has. */
+        if (path.startsWith("colors.custom.")) continue
+
+        if (!resolveValue(defaultTheme, `{${path}}`).ok) unresolved.push(`${type}: {${path}}`)
+      }
+    }
+
+    /*
+     * One known family of exceptions, quarantined rather than skipped.
+     *
+     * `{typography.fontFamily.body}` names a group — a family and its
+     * weights — and `readToken` answers only with scalars, so the font
+     * layer defines the variable and this resolver refuses the reference.
+     * The declaration is dropped on every core component that writes one,
+     * and nobody noticed because the page's own font is applied above them.
+     *
+     * Fixing that is a renderer change with its own blast radius and is not
+     * this component's to make. Asserting the *shape* of what remains
+     * unresolved is what keeps this useful meanwhile: a new bad reference
+     * of any other kind fails here, and whoever fixes the font case will
+     * find this test waiting for them.
+     */
+    expect(unresolved.filter((entry) => !entry.includes("{typography.fontFamily."))).toEqual([])
   })
 })

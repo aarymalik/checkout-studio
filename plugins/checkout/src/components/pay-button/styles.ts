@@ -39,8 +39,8 @@ export const PAY_BUTTON_STYLES: Readonly<Record<string, StyleProperties>> = {
    * work out which.
    */
   "button:disabled": {
-    backgroundColor: "{colors.surface-subtle}",
-    color: "{colors.foreground-muted}",
+    backgroundColor: "{colors.surfaceRaised}",
+    color: "{colors.foregroundMuted}",
     cursor: "not-allowed",
   },
 
@@ -54,7 +54,7 @@ export const PAY_BUTTON_STYLES: Readonly<Record<string, StyleProperties>> = {
   ".ck-pay-message": {
     marginTop: "{spacing.2}",
     fontSize: "{typography.scale.small.fontSize}",
-    color: "{colors.foreground-muted}",
+    color: "{colors.foregroundMuted}",
   },
 
   /*

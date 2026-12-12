@@ -21,8 +21,8 @@ export const PAYMENT_STYLES: Readonly<Record<string, StyleProperties>> = {
   ".ck-payment-waiting": {
     padding: "{spacing.4}",
     borderRadius: "{radius.md}",
-    backgroundColor: "{colors.surface-subtle}",
-    color: "{colors.foreground-muted}",
+    backgroundColor: "{colors.surfaceRaised}",
+    color: "{colors.foregroundMuted}",
     fontSize: "{typography.scale.small.fontSize}",
   },
 
@@ -37,8 +37,14 @@ export const PAYMENT_STYLES: Readonly<Record<string, StyleProperties>> = {
     borderStyle: "solid",
     borderColor: "{colors.danger}",
     borderRadius: "{radius.md}",
-    backgroundColor: "{colors.danger-subtle}",
-    color: "{colors.danger-foreground}",
+    /*
+     * The page's own surface behind danger-coloured text and border. A
+     * theme has one danger colour and no tinted pair to go with it, and
+     * inventing a tint here would be this plugin deciding what a merchant's
+     * red looks like at ten per cent.
+     */
+    backgroundColor: "{colors.surface}",
+    color: "{colors.danger}",
     fontSize: "{typography.scale.small.fontSize}",
   },
 }
