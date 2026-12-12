@@ -57,6 +57,8 @@ describe("the published registry", () => {
       // changes the cart.
       "checkout.shipping-selector",
       "checkout.payment-element",
+      // Pressing it takes money.
+      "checkout.pay-button",
       "checkout.tax-summary",
       // It reads a clock that keeps moving. The trust components and the
       // progress bar beside it do not, and ship nothing.
@@ -111,6 +113,13 @@ describe("the published registry", () => {
        * the application supplied anywhere for payment fields to come from.
        */
       "checkout.payment-element",
+      /*
+       * Pressing it takes money. It also has three states a server cannot
+       * know — nothing to pay with yet, paying, and whatever happened —
+       * and the difference between the first two is the difference between
+       * a button that does nothing and a button that does it twice.
+       */
+      "checkout.pay-button",
       "checkout.tax-summary",
       // It reads a clock that keeps moving. The trust components and the
       // progress bar beside it do not, and ship nothing.

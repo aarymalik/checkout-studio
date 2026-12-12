@@ -754,6 +754,28 @@ export const COMPONENT_CASES: readonly ComponentCase[] = [
       ),
   },
   {
+    id: "pay-button",
+    covers: ["checkout.pay-button"],
+    /*
+     * Photographed unpressable, which is the honest picture and the same
+     * reason the Payment Element above is photographed unavailable: there
+     * is nothing to pay with here. The gallery has no Stripe.js, no client
+     * secret and no connected account, so no fields register a payer and
+     * the button is exactly as a merchant sees it on a canvas.
+     *
+     * The states that need a payment to exist — paying, paid, declined —
+     * are covered in the plugin's own tests, where one can be faked.
+     */
+    document: () =>
+      pageOf(
+        [
+          { id: "section", type: "core.section", children: ["pay"] },
+          { id: "pay", type: "checkout.pay-button" },
+        ],
+        ["section"],
+      ),
+  },
+  {
     id: "trust",
     covers: ["checkout.trust-badges", "checkout.guarantee-box"],
     /*
