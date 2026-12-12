@@ -612,6 +612,38 @@ a `Checkout` wrapper, so a preview shows the unavailable state — which is
 what it should show, since a preview is one of the applications that cannot
 take money.
 
+`checkout/declines.ts` is the first piece of confirmation, and the one the
+rest of it has to have. error-handling.md fixes the copy for six Stripe
+codes and ends with the rule that matters: "The raw decline code is logged.
+It is never shown."
+
+Stripe's own `message` is not shown either, which is the less obvious half
+of the same rule. Some of them are good and some name a payment method
+type, an API field or an account state a customer has never heard of, and
+which of the two arrives is Stripe's decision rather than ours. One bland
+sentence we chose beats a good sentence most of the time and a confusing one
+the rest.
+
+The decline code is consulted before the code, because the doc's table mixes
+them and the useful answer lives in different places. An issuer declining
+for want of funds arrives as `card_declined` with a decline code of
+`insufficient_funds` — the code says a card was declined and the decline
+code says the only part worth telling somebody. An expired card arrives as
+`expired_card` with no decline code at all. A decline code we have no copy
+for falls through to the code's, which is what makes the generic card
+decline cover the long tail: `lost_card`, `stolen_card`, `generic_decline`
+are all cards that were declined, and "contact your bank or try another
+card" is right about every one.
+
+The lookup uses `hasOwn`. The codes come from outside, a plain object
+inherits `toString`, and an index signature would hand back a function while
+the type checker called it a string.
+
+Nothing there decides whether to try again. Every one of these is retryable
+by the customer and none by us — a second attempt on the same card is a
+button somebody presses — so a `retryable` flag would be true in every
+branch and read by nobody.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
