@@ -63,10 +63,30 @@ function problemFor(status: number, message: string | undefined): QuoteProblem {
   return { code: "unknown", message: message ?? "We could not work out your total just now." }
 }
 
-export function checkoutSource(pageId: string): CheckoutDataSource {
+/**
+ * The source, plus the one thing about it the payment needs.
+ *
+ * `CheckoutDataSource` is the plugin's seam and says nothing about
+ * sessions, which is right — a component rendering a total has no business
+ * with one. Taking a payment does: the intent is created against the
+ * session the quote was signed for, and the server will not accept a quote
+ * presented for any other.
+ *
+ * So the session is readable here rather than added to the seam. The
+ * application wires both into the page; the plugin stays unaware that a
+ * session exists at all.
+ */
+export interface CheckoutSource extends CheckoutDataSource {
+  /** The session the server issued, or undefined before the first quote. */
+  sessionId: () => string | undefined
+}
+
+export function checkoutSource(pageId: string): CheckoutSource {
   let sessionId: string | undefined
 
   return {
+    sessionId: () => sessionId,
+
     async quote(selections: Selections, signal?: AbortSignal): Promise<QuoteResult> {
       const response = await fetch(ENDPOINT, {
         method: "POST",

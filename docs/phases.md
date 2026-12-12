@@ -542,6 +542,23 @@ because a customer sees one before they read the other.
 The component gallery photographs the unavailable state deliberately, since
 the gallery is one of the applications that cannot take money.
 
+`checkout/start.ts` asks the server for a client secret, which is the other
+half of step 9's plumbing and the last piece before a card field can be
+mounted. It sends the quote and the basket and no amount, and reports a
+refusal in the same shape a quote's refusal takes — a payment that cannot
+start is almost always a basket that needs pricing again, and a component
+showing one should not need a second vocabulary for it.
+
+It does not retry. The intent is idempotent on its quote at the server, so
+a retry is safe; whether to retry is the customer's, through a button they
+press. A payment that silently tried again would be a second spinner for
+the same card with no way to stop it.
+
+The session id the payment needs is readable from the renderer's own
+`checkoutSource` rather than added to `CheckoutDataSource`. A component
+rendering a total has no business with a session, and the plugin's seam
+stays unaware one exists.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
