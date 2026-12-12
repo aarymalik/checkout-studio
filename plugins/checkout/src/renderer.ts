@@ -58,6 +58,12 @@ export {
   guaranteeBox,
 }
 export { CheckoutProvider, useCheckout } from "./checkout/CheckoutProvider"
-export type { PaymentSurface, PaymentSurfaceProps } from "./checkout/payment"
+export type {
+  Payer,
+  PaymentDecline,
+  PaymentOutcome,
+  PaymentSurface,
+  PaymentSurfaceProps,
+} from "./checkout/payment"
 export type { CheckoutProviderProps, CheckoutState } from "./checkout/CheckoutProvider"
 export { formatMoney } from "./checkout/money"

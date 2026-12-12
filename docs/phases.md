@@ -681,6 +681,43 @@ The function is given a `start` callback rather than a client secret,
 because the secret must not exist yet when it is called. That is the
 ordering again, in the type.
 
+The seam that lets somebody press pay is in the plugin, in `payment.ts` and
+the provider. It has to be: a Payment Element sits where the merchant put it
+and a Submit Button sits where they put that, often in different containers,
+and nothing in the schema makes one an ancestor of the other. The checkout
+they are both inside is the only thing they share.
+
+So the fields _register_ a payer rather than returning one.
+`PaymentSurfaceProps.register` takes a function and hands back the undoing
+of it, the same shape the forms plugin uses for its fields, and for the same
+reason — a ref holds the payer because `pay` reads it, and a boolean holds
+whether there is one because a button renders on it.
+
+`canPay` is false until the fields have registered. Stripe.js is a few
+hundred kilobytes and arrives a moment after the page, and a Submit Button
+pressable before then is a button that does nothing, which somebody presses
+twice.
+
+Two presses in the same tick are one payment. The guard is a ref and not the
+`paying` flag, because both presses read a flag that is still false — and
+the second one is a second charge.
+
+The unregister checks that the payer is still its own. Fields that arrive
+while others are leaving register before the leaving ones clean up, which is
+what React does when one component mounts and another unmounts rather than
+when one is updated; clearing unconditionally would leave a checkout that
+cannot be paid with fields sitting there ready to pay. Finding that out took
+a test harness rewrite — a component declared inside another is a new type
+on every render, so the subtree remounted and hid the ordering the test was
+about.
+
+The plugin owns one sentence of payment copy, for a payer that threw rather
+than answering. Every other sentence is the application's, because it is the
+half that knows a card from a bank transfer; this one is about the
+application having broken, so it cannot come from there. The ordinary cause
+is a connection that went mid-payment, and the customer needs to know
+nothing was taken before they try again.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And

@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
 import type { ReactElement, ReactNode } from "react"
 
-import type { PaymentSurface } from "./payment"
+import type { Payer, PaymentOutcome, PaymentSurface } from "./payment"
 import type { CartItem, CheckoutDataSource, Quote, QuoteProblem, Selections } from "./source"
 
 /**
@@ -57,17 +57,49 @@ export interface CheckoutState {
    * everything else.
    */
   payment: PaymentSurface | undefined
+  /**
+   * Whether there is anything to pay with.
+   *
+   * False until the fields have registered a payer — Stripe.js is a few
+   * hundred kilobytes and arrives a moment after the page does. A Submit
+   * Button that was pressable before then would be a button that did
+   * nothing, which somebody presses twice.
+   */
+  canPay: boolean
+  /** True from the moment somebody presses pay until it is answered. */
+  paying: boolean
+  /** How the last attempt ended, or null before there has been one. */
+  paymentOutcome: PaymentOutcome | null
   setQuantity: (nodeId: string, quantity: number) => void
   toggleBump: (nodeId: string, accepted: boolean) => void
   applyCoupon: (code: string) => void
   removeCoupon: () => void
   chooseShipping: (methodId: string) => void
+  /**
+   * Takes the payment.
+   *
+   * Nothing is returned and nothing is awaited. A button hands the checkout
+   * the press and reads `paying` and `paymentOutcome` to know what became of
+   * it, which is the same way it learns about a payment somebody else on the
+   * page started.
+   */
+  pay: () => void
+  /** Offered by the payment fields. See `PaymentSurfaceProps.register`. */
+  registerPayer: (payer: Payer) => () => void
 }
 
 export interface RejectedCoupon {
   code: string
   message: string
 }
+
+/**
+ * What a customer is told when the payment fields themselves failed rather
+ * than a card did. The application owns every other sentence; this one is
+ * about the application, so it cannot come from there.
+ */
+const UNREACHABLE =
+  "We could not reach the payment service. Nothing has been charged. Please try again."
 
 const CheckoutContext = createContext<CheckoutState | null>(null)
 
@@ -316,6 +348,85 @@ export function CheckoutProvider({
     setSelections((current) => ({ ...current, shippingMethodId: methodId }))
   }, [])
 
+  /*
+   * A ref for the payer and state for whether there is one. The ref is what
+   * `pay` reads, because a callback that closed over state would read
+   * whatever was registered when it was made. The boolean is what a button
+   * renders on, and it has to be state or the button would never hear that
+   * the fields are ready.
+   *
+   * The same division the form plugin draws between its field registry and
+   * the set of field names.
+   */
+  const payer = useRef<Payer | null>(null)
+  const [canPay, setCanPay] = useState(false)
+  const [paying, setPaying] = useState(false)
+  const [paymentOutcome, setPaymentOutcome] = useState<PaymentOutcome | null>(null)
+
+  const registerPayer = useCallback((next: Payer) => {
+    payer.current = next
+    setCanPay(true)
+
+    return () => {
+      /*
+       * Only if it is still the one that registered. Fields that remount
+       * register the new payer before the old one's cleanup runs, and
+       * clearing unconditionally would leave a checkout that cannot be paid
+       * with fields sitting there ready to pay.
+       */
+      if (payer.current === next) {
+        payer.current = null
+        setCanPay(false)
+      }
+    }
+  }, [])
+
+  /*
+   * In flight, in a ref as well as in state.
+   *
+   * The state is for rendering. The ref is what stops a second attempt,
+   * because two presses in the same tick both read a `paying` that is still
+   * false — and the second one is a second charge.
+   */
+  const payInFlight = useRef(false)
+
+  const pay = useCallback(() => {
+    const attempt = payer.current
+
+    if (attempt === null || payInFlight.current) return
+
+    payInFlight.current = true
+    setPaying(true)
+    /*
+     * The last outcome goes. Leaving a decline on screen while a new attempt
+     * runs tells somebody their card was refused and that we are charging it
+     * anyway.
+     */
+    setPaymentOutcome(null)
+
+    void attempt()
+      .then(setPaymentOutcome)
+      .catch((reason: unknown) => {
+        /*
+         * A payer that threw rather than answering. It is somebody else's
+         * code and the ordinary cause is a connection that went while the
+         * payment was in flight, which is worth its own sentence: the
+         * customer needs to know nothing was taken before they try again.
+         */
+        setPaymentOutcome({
+          outcome: "failed",
+          decline: {
+            message: UNREACHABLE,
+            reason: reason instanceof Error ? reason.message : "payer-threw",
+          },
+        })
+      })
+      .finally(() => {
+        payInFlight.current = false
+        setPaying(false)
+      })
+  }, [])
+
   const state = useMemo<CheckoutState>(
     () => ({
       selections,
@@ -324,11 +435,16 @@ export function CheckoutProvider({
       problem,
       rejectedCoupon,
       payment,
+      canPay,
+      paying,
+      paymentOutcome,
       setQuantity,
       toggleBump,
       applyCoupon,
       removeCoupon,
       chooseShipping,
+      pay,
+      registerPayer,
     }),
     [
       selections,
@@ -337,11 +453,16 @@ export function CheckoutProvider({
       problem,
       rejectedCoupon,
       payment,
+      canPay,
+      paying,
+      paymentOutcome,
       setQuantity,
       toggleBump,
       applyCoupon,
       removeCoupon,
       chooseShipping,
+      pay,
+      registerPayer,
     ],
   )
 

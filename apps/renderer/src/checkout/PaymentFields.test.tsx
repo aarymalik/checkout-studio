@@ -26,6 +26,13 @@ const THEME: CheckoutTheme = {
   colors: { ...defaultTheme.colors, primary: "#2563EB" },
 }
 
+/**
+ * The registration every surface is handed. These tests are about the fields
+ * Stripe draws; what a checkout does with a registered payer is tested in
+ * the plugin, where the checkout is.
+ */
+const register = (): (() => void) => () => undefined
+
 function quoteOf(total = 1999): Quote {
   return { quoteId: "qt_1", currency: "GBP", total } as unknown as Quote
 }
@@ -88,7 +95,7 @@ describe("before there is anything to type into", () => {
   it("says the fields are coming rather than showing an empty box", () => {
     const Fields = fieldsFor()
 
-    render(<Fields quote={quoteOf()} />)
+    render(<Fields quote={quoteOf()} register={register} />)
 
     expect(screen.getByRole("status").textContent).toMatch(/will appear here/i)
   })
@@ -102,7 +109,7 @@ describe("before there is anything to type into", () => {
      */
     const Fields = fieldsFor(vi.fn(() => new Promise<Stripe | null>(() => undefined)))
 
-    render(<Fields quote={quoteOf()} />)
+    render(<Fields quote={quoteOf()} register={register} />)
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(20)
@@ -114,7 +121,7 @@ describe("before there is anything to type into", () => {
   it("says so plainly when Stripe will not load at all", async () => {
     const Fields = fieldsFor(loader(null))
 
-    await withStripe(<Fields quote={quoteOf()} />)
+    await withStripe(<Fields quote={quoteOf()} register={register} />)
 
     expect(screen.getByRole("status").textContent).toMatch(/could not load/i)
   })
@@ -124,7 +131,7 @@ describe("once Stripe is there", () => {
   it("builds the element for the quote's total, in deferred mode", async () => {
     const Fields = fieldsFor()
 
-    await withStripe(<Fields quote={quoteOf(4999)} />)
+    await withStripe(<Fields quote={quoteOf(4999)} register={register} />)
 
     expect(elements).toHaveBeenCalledWith(
       expect.objectContaining({ mode: "payment", amount: 4999, currency: "gbp" }),
@@ -142,7 +149,7 @@ describe("once Stripe is there", () => {
     const load = loader()
     const Fields = fieldsFor(load)
 
-    await withStripe(<Fields quote={quoteOf()} />)
+    await withStripe(<Fields quote={quoteOf()} register={register} />)
 
     expect(load).toHaveBeenCalledWith("pk_test_123", { stripeAccount: "acct_merchant" })
   })
@@ -150,7 +157,7 @@ describe("once Stripe is there", () => {
   it("dresses it in the merchant's theme", async () => {
     const Fields = fieldsFor()
 
-    await withStripe(<Fields quote={quoteOf()} />)
+    await withStripe(<Fields quote={quoteOf()} register={register} />)
 
     const options = elements.mock.calls[0]?.[0] as
       { appearance?: { variables?: Record<string, string> } } | undefined
@@ -161,7 +168,7 @@ describe("once Stripe is there", () => {
   it("stops saying anything about waiting", async () => {
     const Fields = fieldsFor()
 
-    await withStripe(<Fields quote={quoteOf()} />)
+    await withStripe(<Fields quote={quoteOf()} register={register} />)
 
     expect(screen.queryByRole("status")).toBeNull()
   })
@@ -170,9 +177,9 @@ describe("once Stripe is there", () => {
 describe("when the basket changes", () => {
   it("updates the element rather than replacing it", async () => {
     const Fields = fieldsFor()
-    const { rerender } = await withStripe(<Fields quote={quoteOf(1999)} />)
+    const { rerender } = await withStripe(<Fields quote={quoteOf(1999)} register={register} />)
 
-    rerender(<Fields quote={quoteOf(2498)} />)
+    rerender(<Fields quote={quoteOf(2498)} register={register} />)
 
     expect(update).toHaveBeenCalledWith({ amount: 2498 })
     expect(destroy).not.toHaveBeenCalled()
@@ -183,10 +190,10 @@ describe("when the basket changes", () => {
     // A rebuilt element empties a half-filled card field because somebody
     // added a gift wrap.
     const Fields = fieldsFor()
-    const { rerender } = await withStripe(<Fields quote={quoteOf(1999)} />)
+    const { rerender } = await withStripe(<Fields quote={quoteOf(1999)} register={register} />)
 
-    rerender(<Fields quote={quoteOf(2498)} />)
-    rerender(<Fields quote={quoteOf(2997)} />)
+    rerender(<Fields quote={quoteOf(2498)} register={register} />)
+    rerender(<Fields quote={quoteOf(2997)} register={register} />)
 
     expect(mountEl).toHaveBeenCalledTimes(1)
   })
@@ -195,7 +202,7 @@ describe("when the basket changes", () => {
 describe("leaving the page", () => {
   it("takes the element down with it", async () => {
     const Fields = fieldsFor()
-    const { unmount } = await withStripe(<Fields quote={quoteOf()} />)
+    const { unmount } = await withStripe(<Fields quote={quoteOf()} register={register} />)
 
     unmount()
 
