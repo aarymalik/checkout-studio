@@ -256,3 +256,30 @@ describe("aborting", () => {
     await expect(checkoutSource("page_1").quote(CART)).rejects.toThrow("Aborted")
   })
 })
+
+describe("the session the payment needs", () => {
+  it("is nothing before the first quote", () => {
+    expect(checkoutSource("page_1").sessionId()).toBeUndefined()
+  })
+
+  it("is what the server issued, once there has been one", async () => {
+    const source = checkoutSource("page_1")
+    answers({ quote: QUOTE, sessionId: "cs_1" })
+
+    await source.quote(CART)
+
+    expect(source.sessionId()).toBe("cs_1")
+  })
+
+  it("follows the server when it issues another", async () => {
+    const source = checkoutSource("page_1")
+
+    answers({ quote: QUOTE, sessionId: "cs_1" })
+    await source.quote(CART)
+
+    answers({ quote: QUOTE, sessionId: "cs_2" })
+    await source.quote(CART)
+
+    expect(source.sessionId()).toBe("cs_2")
+  })
+})
