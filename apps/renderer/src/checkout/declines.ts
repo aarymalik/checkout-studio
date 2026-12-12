@@ -84,6 +84,16 @@ function copyFor(code: string | undefined): string | undefined {
   return key !== undefined && Object.hasOwn(COPY, key) ? COPY[key] : undefined
 }
 
+/**
+ * For a failure that is not Stripe's to describe — a confirmation that came
+ * back in a state nobody asked for, or with neither an intent nor an error
+ * in it. The customer is told the same bland thing, and the reason names
+ * what we actually saw so it can be found in the log.
+ */
+export function genericDecline(reason: string): Decline {
+  return { message: UNKNOWN, reason }
+}
+
 export function declineFor(error: StripeError): Decline {
   return {
     message: copyFor(error.decline_code) ?? copyFor(error.code) ?? UNKNOWN,

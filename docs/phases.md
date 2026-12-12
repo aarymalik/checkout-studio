@@ -644,6 +644,43 @@ by the customer and none by us — a second attempt on the same card is a
 button somebody presses — so a `retryable` flag would be true in every
 branch and read by nobody.
 
+`checkout/confirm.ts` is the payment itself: validate, create the intent,
+confirm. Three steps in an order that is not negotiable, which is why they
+live in one function rather than in whichever component ends up with the
+button.
+
+`elements.submit()` comes before the intent exists. Submitting afterwards is
+the natural reading of the words and the wrong way round — an intent is
+created for one amount with one idempotency key, so minting one before we
+know the customer has filled the form in leaves a stale intent behind every
+time somebody presses pay with an empty card field. Doing it first also
+means the commonest failure costs no server call at all.
+
+There are five answers because the caller has five different things to do
+with them. Paid and pending are both successes and not the same screen: a
+card settles in the request, a bank debit comes back `processing` and is
+finished by a webhook minutes or days later, and telling that customer their
+payment went through would be a lie by a hair. The order is written by the
+webhook either way.
+
+Incomplete carries no message. Stripe's element has already drawn one under
+the field that is wrong, in the customer's language, and a second sentence
+elsewhere saying the same thing is noise. The code comes back to be logged,
+not shown.
+
+Refused is the server declining to start a payment, passed through in the
+shape a quote's refusal takes — almost always a basket that needs pricing
+again. Failed is the card, and `declines.ts` decides what it says.
+
+`redirect: "if_required"` keeps a card payment in the request and lets a
+redirect-based method navigate away to the return url. The alternative
+redirects everybody, which puts a full page load between pressing pay and
+being told it worked, on the method most people use.
+
+The function is given a `start` callback rather than a client secret,
+because the secret must not exist yet when it is called. That is the
+ordering again, in the type.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
