@@ -26,6 +26,14 @@ export const PAY_BUTTON_STYLES: Readonly<Record<string, StyleProperties>> = {
   },
 
   /*
+   * Nothing to pay with. A background colour of our own means the browser's
+   * own disabled rendering never applies, so without this the button looks
+   * exactly as pressable as a working one — which the gallery screenshot is
+   * what showed.
+   */
+  "button:disabled": { opacity: "0.5", cursor: "not-allowed" },
+
+  /*
    * Paying. Dimmed and showing a wait cursor, and still exactly where it
    * was — a button that moved or resized mid-payment would be a button
    * somebody's finger missed on the way down.

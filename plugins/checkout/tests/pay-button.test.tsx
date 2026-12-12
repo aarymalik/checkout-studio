@@ -7,6 +7,7 @@ import { CheckoutProvider, useCheckout } from "../src/checkout/CheckoutProvider"
 import type { Payer, PaymentOutcome, PaymentSurface } from "../src/checkout/payment"
 import type { CheckoutDataSource, Quote } from "../src/checkout/source"
 import { payButton } from "../src/components/pay-button/definition"
+import { PAY_BUTTON_STYLES } from "../src/components/pay-button/styles"
 import { paymentElement } from "../src/components/payment-element/definition"
 import { expectNoViolations } from "./axe"
 import { nodeOf } from "./support"
@@ -485,6 +486,19 @@ describe("the form it might be inside", () => {
     })
 
     expect(button()).toHaveAttribute("type", "button")
+  })
+})
+
+describe("how an unpressable button looks", () => {
+  it("does not look exactly like a working one", () => {
+    /*
+     * Setting a background colour means the browser's own disabled
+     * rendering never applies. Without a rule of our own the button is
+     * indistinguishable from a pressable one, which is how it first
+     * shipped — the gallery screenshot is what showed it.
+     */
+    expect(PAY_BUTTON_STYLES["button:disabled"]).toBeDefined()
+    expect(PAY_BUTTON_STYLES["button:disabled"]).not.toEqual(PAY_BUTTON_STYLES["button"])
   })
 })
 
