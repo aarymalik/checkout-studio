@@ -1,8 +1,7 @@
-import type { QuoteProblem } from "@checkout-studio/types"
+import type { PaymentOutcome } from "@checkout-studio/plugin-checkout"
 import type { Stripe, StripeElements } from "@stripe/stripe-js"
 
 import { declineFor, genericDecline } from "./declines"
-import type { Decline } from "./declines"
 import type { PaymentStart } from "./start"
 
 /**
@@ -25,6 +24,10 @@ import type { PaymentStart } from "./start"
  * costs no server call at all.
  *
  * ## Five answers, because the caller has five different things to do
+ *
+ * `PaymentOutcome` is the plugin's, not ours. A checkout showing the result
+ * of a payment reads one shape whoever took it, and this is the half that
+ * happens to be talking to Stripe.
  *
  * Paid and pending are both successes and not the same screen. A card
  * settles in the request; a bank debit comes back `processing` and is
@@ -58,18 +61,6 @@ import type { PaymentStart } from "./start"
  * the customer's, through the button.
  */
 
-export type Confirmation =
-  /** Settled. The money is taken. */
-  | { outcome: "paid"; intentId: string }
-  /** Accepted and not settled. A webhook finishes it. */
-  | { outcome: "pending"; intentId: string }
-  /** The form is not filled in. Stripe's element says which part. */
-  | { outcome: "incomplete"; reason: string }
-  /** The server would not start a payment for this basket. */
-  | { outcome: "refused"; problem: QuoteProblem }
-  /** The payment was attempted and did not work. */
-  | { outcome: "failed"; decline: Decline }
-
 export interface ConfirmInput {
   stripe: Stripe
   elements: StripeElements
@@ -82,7 +73,7 @@ export interface ConfirmInput {
   returnUrl: string
 }
 
-export async function confirmPayment(input: ConfirmInput): Promise<Confirmation> {
+export async function confirmPayment(input: ConfirmInput): Promise<PaymentOutcome> {
   const submitted = await input.elements.submit()
 
   if (submitted.error !== undefined) {

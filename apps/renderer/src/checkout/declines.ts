@@ -1,3 +1,4 @@
+import type { PaymentDecline } from "@checkout-studio/plugin-checkout"
 import type { StripeError } from "@stripe/stripe-js"
 
 /**
@@ -57,16 +58,15 @@ const COPY: Readonly<Record<string, string>> = {
  */
 const UNKNOWN = "We could not take your payment. Nothing has been charged. Please try again."
 
-export interface Decline {
-  /** Shown to the customer. */
-  message: string
-  /**
-   * Logged, never rendered. The raw code where there was one, so a ranked
-   * list of decline reasons is possible, and Stripe's error type otherwise
-   * — the only thing distinguishing an unreadable failure from another.
-   */
-  reason: string
-}
+/**
+ * The plugin's type rather than one of ours.
+ *
+ * It is the shape a checkout shows, and there is no version of this that is
+ * ours alone. The reason is Stripe's raw code where there was one, and its
+ * error type otherwise — the only thing distinguishing an unreadable
+ * failure from another.
+ */
+export type Decline = PaymentDecline
 
 /** A code Stripe sent, as opposed to one it sent empty. */
 function given(code: string | undefined): string | undefined {

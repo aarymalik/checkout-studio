@@ -83,7 +83,11 @@ export function PaymentElementRenderer({ className, props }: ComponentRenderProp
   return (
     <div className={className}>
       <p className="ck-payment-label">{label}</p>
-      <Surface quote={checkout.quote} register={checkout.registerPayer} />
+      <Surface
+        quote={checkout.quote}
+        selections={checkout.selections}
+        register={checkout.registerPayer}
+      />
     </div>
   )
 }

@@ -35,7 +35,16 @@ export type PaymentStart = { ok: true; clientSecret: string } | { ok: false; pro
 
 export interface StartPaymentInput {
   pageId: string
-  sessionId: string
+  /**
+   * Whatever the source has, which is possibly nothing.
+   *
+   * Only the server knows whether a session exists, so a payment without
+   * one is sent and refused rather than guessed at here. It cannot happen
+   * in practice — a quote is what the fields are drawn for and every quote
+   * carries the session it was signed against — and inventing copy for a
+   * state that cannot be reached is worse than letting the refusal speak.
+   */
+  sessionId: string | undefined
   quote: Quote
   selections: Selections
 }

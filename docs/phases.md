@@ -718,6 +718,44 @@ application having broken, so it cannot come from there. The ordinary cause
 is a connection that went mid-payment, and the customer needs to know
 nothing was taken before they try again.
 
+With that in place the two halves are joined: `PaymentFields` registers a
+payer once its element is mounted, and the payer confirms. Once, and not
+before — a payer offered while the loader is still going is one a Submit
+Button could press with no card field on the page to collect from.
+
+What it closes over is the mounted element. What it reads from refs is the
+quote and the basket, because the press arrives long after that render:
+somebody adds a gift wrap and then pays, and a payer holding the first
+render's props would ask the server to price a basket nobody has.
+
+The session is read when a payment starts rather than passed as a value.
+The first quote is what issues one and these fields are built before it
+arrives, so a value taken at build time would be undefined for the life of
+the page. The same reasoning puts a function in the configuration and not a
+string.
+
+A payment with no session at all is sent and refused rather than guessed at.
+It cannot happen — a quote is what the fields are drawn for and every quote
+carries the session it was signed against — and only the server knows
+whether one exists, so inventing copy for a state nothing can reach is worse
+than letting the refusal speak.
+
+`PaymentSurfaceProps` gained the basket alongside the quote. A payment is
+not taken on a total: whatever creates the charge prices the cart again
+first, because a signed quote proves what we said a basket cost and not that
+the basket is still the one in front of the customer.
+
+`PaymentOutcome` and `PaymentDecline` are the plugin's types and the
+application now answers in them, rather than keeping a parallel pair of its
+own. A checkout showing the result of a payment reads one shape whoever took
+it.
+
+What is left of the flow is the two ends: a Submit Button to press, and the
+return from a redirect. `returnUrl` is the page the customer was on, which
+is right and not yet enough — a method that leaves to a bank comes back to a
+checkout that does not read the result out of the query string. Card
+payments, which is almost all of them, never leave.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And

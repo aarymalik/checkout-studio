@@ -110,6 +110,14 @@ export function Checkout({
           account: payment.account,
           theme: payment.theme,
           scheme: schemeFor(payment.colorMode),
+          pageId,
+          sessionId: source.sessionId,
+          /*
+           * Back to the page they were on. A redirect-based method leaves
+           * the site to a bank and has to return somewhere, and the only
+           * url this component can know is the one it is being rendered at.
+           */
+          returnUrl: typeof window === "undefined" ? "" : window.location.href,
         }),
   )
 

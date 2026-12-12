@@ -7,7 +7,9 @@ import { useEffect, useRef, useState } from "react"
 import type { ReactElement } from "react"
 
 import { toStripeAppearance, type ColorScheme } from "./appearance"
+import { confirmPayment } from "./confirm"
 import { deferStripe, type DeferStripeOptions, type StripeStatus } from "./defer-stripe"
+import { startPayment } from "./start"
 
 /**
  * Stripe's own payment fields, inside the merchant's page.
@@ -36,6 +38,13 @@ import { deferStripe, type DeferStripeOptions, type StripeStatus } from "./defer
  * recomputed at intent creation, which is a check worth making at the moment
  * of paying rather than minutes earlier.
  *
+ * ## The payer is registered, not returned
+ *
+ * A Submit Button is somewhere else on the page — the merchant decides
+ * where — so the checkout is the only thing it and these fields share. What
+ * is registered closes over the mounted element and reads the basket from a
+ * ref, because the press arrives long after this render.
+ *
  * ## A changed total updates the element rather than replacing it
  *
  * `elements.update` keeps what the customer has typed. Tearing the element
@@ -49,6 +58,16 @@ export interface PaymentFieldsConfig {
   account: string
   theme: CheckoutTheme
   scheme: ColorScheme
+  /** Which page is being paid for. The server prices that page's document. */
+  pageId: string
+  /**
+   * The session the quote was signed against, read when a payment starts
+   * rather than passed as a value. The first quote is what issues one, and
+   * these fields are built before it arrives.
+   */
+  sessionId: () => string | undefined
+  /** Where a redirect-based payment method comes back to. */
+  returnUrl: string
   /** Injected in tests, where waiting three seconds takes three seconds. */
   delayMs?: number
   /** Injected in tests. The real one injects Stripe's script tag. */
@@ -65,7 +84,11 @@ const WORDS: Readonly<Record<Exclude<StripeStatus, "ready">, string>> = {
 export function paymentFields(
   config: PaymentFieldsConfig,
 ): (props: PaymentSurfaceProps) => ReactElement {
-  return function PaymentFields({ quote }: PaymentSurfaceProps): ReactElement {
+  return function PaymentFields({
+    quote,
+    selections,
+    register,
+  }: PaymentSurfaceProps): ReactElement {
     const [status, setStatus] = useState<StripeStatus>("waiting")
     const stripe = useRef<Stripe | null>(null)
     const elements = useRef<StripeElements | null>(null)
@@ -79,6 +102,17 @@ export function paymentFields(
      */
     const total = useRef(quote.total)
     total.current = quote.total
+
+    /*
+     * The quote and the basket, mirrored for the same reason the total is.
+     * The payer runs when somebody presses a button that is somewhere else
+     * on the page, long after this render, and has to send what the cart
+     * says then.
+     */
+    const priced = useRef(quote)
+    priced.current = quote
+    const chosen = useRef(selections)
+    chosen.current = selections
 
     useEffect(() => {
       return deferStripe(
@@ -139,6 +173,39 @@ export function paymentFields(
        */
       elements.current?.update({ amount: quote.total })
     }, [quote.total])
+
+    useEffect(() => {
+      const instance = stripe.current
+      const created = elements.current
+
+      /*
+       * Registered once the element is mounted and not before. A payer
+       * offered earlier would be one a Submit Button could call with no
+       * card field on the page to collect from.
+       *
+       * Keyed on the status for the same reason the effect above is: it is
+       * what the loader reports, and the refs are only populated by the
+       * effect that runs on it.
+       */
+      if (status !== "ready" || instance === null || created === null) return undefined
+
+      return register(() =>
+        confirmPayment({
+          stripe: instance,
+          elements: created,
+          returnUrl: config.returnUrl,
+          start: () =>
+            startPayment({
+              pageId: config.pageId,
+              sessionId: config.sessionId(),
+              quote: priced.current,
+              selections: chosen.current,
+            }),
+        }),
+      )
+      // `register` is the provider's and does not change under a mounted
+      // checkout; listing it would be listing a constant.
+    }, [status])
 
     if (status !== "ready") {
       return (

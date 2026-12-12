@@ -8,7 +8,13 @@
  */
 
 export { manifest } from "./manifest"
-export type { PaymentSurface, PaymentSurfaceProps } from "./checkout/payment"
+export type {
+  Payer,
+  PaymentDecline,
+  PaymentOutcome,
+  PaymentSurface,
+  PaymentSurfaceProps,
+} from "./checkout/payment"
 export type {
   CartItem,
   CheckoutDataSource,

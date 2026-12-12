@@ -1,5 +1,5 @@
 import type { ComponentType } from "react"
-import type { Quote, QuoteProblem } from "@checkout-studio/types"
+import type { Quote, QuoteProblem, Selections } from "@checkout-studio/types"
 
 /**
  * Where a checkout's payment fields come from.
@@ -35,6 +35,15 @@ export interface PaymentSurfaceProps {
    * one once there is a quote, and this is how it says so.
    */
   quote: Quote
+  /**
+   * The basket that quote was priced for.
+   *
+   * A payment is not taken on a total alone. Whatever creates the charge
+   * prices the cart again first, because a signed quote proves what we said
+   * a basket cost and not that the basket is still the one in front of the
+   * customer.
+   */
+  selections: Selections
 }
 
 /**
