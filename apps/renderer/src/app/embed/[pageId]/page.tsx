@@ -5,6 +5,7 @@ import type { Metadata } from "next"
 import type { ReactElement } from "react"
 
 import { Checkout } from "../../../checkout/Checkout"
+import { paymentFor } from "../../../checkout/connection"
 import { registry } from "../../../registry"
 import { resolveEmbed } from "../../../published"
 import { FrameChannel } from "./FrameChannel"
@@ -49,6 +50,13 @@ export default async function EmbeddedCheckout({ params }: RouteParams): Promise
 
   if (page === null) notFound()
 
+  /*
+   * Looked up only when the page has somewhere to take a payment, so a
+   * landing page does not spend a query on a Stripe account it will never
+   * use.
+   */
+  const payment = await paymentFor(page)
+
   if (page.degraded) {
     logger.warn("renderer.embed.degraded", { revisionId: page.revisionId, pageId })
   }
@@ -61,7 +69,7 @@ export default async function EmbeddedCheckout({ params }: RouteParams): Promise
         frame that cannot talk to its host still shows a working checkout.
       */}
       <FrameChannel />
-      <Checkout pageId={page.pageId}>
+      <Checkout pageId={page.pageId} {...(payment === undefined ? {} : { payment })}>
         <CheckoutRenderer
           schema={page.document}
           theme={page.theme}
