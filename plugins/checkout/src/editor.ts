@@ -7,6 +7,7 @@ import { shippingSelectorProperties } from "./components/shipping-selector/prope
 import { taxSummaryProperties } from "./components/tax-summary/properties"
 import { orderBumpProperties } from "./components/order-bump/properties"
 import { couponProperties } from "./components/coupon/properties"
+import { payButtonProperties } from "./components/pay-button/properties"
 import { productCardProperties } from "./components/product-card/properties"
 import { productListProperties } from "./components/product-list/properties"
 
@@ -21,4 +22,5 @@ export const checkoutProperties: ReadonlyMap<string, readonly PropertyDefinition
   ["checkout.tax-summary", taxSummaryProperties],
   ["checkout.trust-badges", trustBadgesProperties],
   ["checkout.guarantee-box", guaranteeBoxProperties],
+  ["checkout.pay-button", payButtonProperties],
 ])

@@ -750,11 +750,40 @@ application now answers in them, rather than keeping a parallel pair of its
 own. A checkout showing the result of a payment reads one shape whoever took
 it.
 
-What is left of the flow is the two ends: a Submit Button to press, and the
-return from a redirect. `returnUrl` is the page the customer was on, which
-is right and not yet enough — a method that leaves to a bank comes back to a
-checkout that does not read the result out of the query string. Card
-payments, which is almost all of them, never leave.
+`checkout.pay-button` is the end a customer presses, and it is not in
+component-library.md's catalogue — a row was added for it. The spec's answer
+to submitting is the core Button's "Submits the form", which belongs to the
+forms plugin and posts a form to our own endpoint. A payment is not a form
+submission, so a page built only from the catalogue had a card field nobody
+could use.
+
+Two unpressable states and deliberately not one mechanism. Before the fields
+are ready it is genuinely `disabled`, because that attribute is the only
+thing that stops a press from a keyboard. While paying it is `aria-disabled`
+and `aria-busy`: a `disabled` attribute applied under somebody's finger
+moves focus to the body, and mid-payment that loses the place of the person
+who most needs to keep it. That clause is tested against a total vanishing
+while a payment is in flight, which is reachable — another component changes
+the cart, the re-quote fails, and a failed quote keeps no total at all.
+
+It holds no guard of its own against a second press. `aria-disabled` says
+the button is working and the provider is what declines the second attempt,
+with a ref, because two presses in the same tick both read a `paying` that
+is still false. A guard in the handler would read the same stale value and
+be a second, weaker copy of a rule already enforced — mutation testing is
+what said so: removing it changed nothing any test could see.
+
+The live region says what the card said or what the server said, and says
+nothing at all about a form that is not filled in. Stripe's element has
+already drawn that message under the field that is wrong, and
+error-handling.md's "form state preserved entirely" is about not disturbing
+somebody with one field left.
+
+What is left of the flow is the return from a redirect. `returnUrl` is the
+page the customer was on, which is right and not yet enough — a method that
+leaves to a bank comes back to a checkout that does not read the result out
+of the query string. Card payments, which is almost all of them, never
+leave.
 
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned

@@ -107,6 +107,7 @@ Type ids take the form `<namespace>.<kebab-name>`. The `core` namespace is share
 | `checkout.trust-badges`      | Trust Badges                                     | Checkout   | `checkout`     | 11    |
 | `checkout.guarantee-box`     | Guarantee Box                                    | Checkout   | `checkout`     | 11    |
 | `checkout.payment-element`   | Payment Element                                  | Checkout   | `checkout`     | 13    |
+| `checkout.pay-button`        | Pay Button                                       | Checkout   | `checkout`     | 13    |
 | `checkout.express-checkout`  | Express Checkout                                 | Checkout   | `checkout`     | 13    |
 | `marketing.countdown`        | Countdown                                        | Marketing  | `marketing`    | 11    |
 | `marketing.testimonial`      | Testimonial                                      | Marketing  | `marketing`    | 11    |
@@ -1051,6 +1052,52 @@ Radius
 Appearance
 
 Validation
+
+---
+
+## Pay Button
+
+Purpose
+
+Takes the payment.
+
+**Added in Phase 13, and not in the original catalogue.** The spec's answer to
+submitting is the core Button's **Submits the form**, which is the forms
+plugin's: it posts a form to our own endpoint. A payment is not a form
+submission — it is Stripe's confirmation against an intent the server creates
+during the press — so a page built only from the catalogue above had a card
+field nobody could use.
+
+It is in the checkout plugin rather than core because a button that knows what
+a payment is is checkout business logic, and core-content shipping one would
+put Stripe in the one plugin every product uses.
+
+`type="button"`, always. A checkout page usually has a form provider around it
+and a submit button inside one posts the form, so the default type would make
+pressing pay both take the money and submit a half-filled address.
+
+Two unpressable states, two mechanisms. Before the fields are ready it is
+genuinely `disabled`, because that attribute is the only thing that stops a
+press from a keyboard. While paying it is `aria-disabled` and `aria-busy`
+instead: a `disabled` attribute applied under somebody's finger moves focus to
+the body, and doing that mid-payment loses the place of the person who most
+needs to keep it. The label stays in the accessible name throughout.
+
+One live region, always mounted. A decline shows the words
+[error-handling.md](./error-handling.md)'s mapping chose for the code Stripe
+sent; a refusal shows what the server said about the basket. An incomplete form
+shows nothing at all, because Stripe's element has already drawn a message
+under the field that is wrong.
+
+Editable
+
+Label
+
+While paying
+
+Paid message
+
+Pending message
 
 ---
 
