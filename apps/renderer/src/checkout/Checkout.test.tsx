@@ -294,3 +294,35 @@ describe("what the fields are told about the page", () => {
     expect(configOf()["returnUrl"]).toBe(window.location.href)
   })
 })
+
+describe("a page somebody was sent back to", () => {
+  function configOn(url: string): Record<string, unknown> {
+    window.history.replaceState({}, "", url)
+    render(
+      <Checkout pageId="page_9" payment={paymentOf("light")}>
+        <Probe />
+      </Checkout>,
+    )
+
+    return fieldsBuilt.mock.calls[0]?.[0] as Record<string, unknown>
+  }
+
+  it("hands the fields the payment named on the url", () => {
+    expect(configOn("/?payment_intent_client_secret=pi_1_secret")["returnedSecret"]).toBe(
+      "pi_1_secret",
+    )
+  })
+
+  it("hands them nothing on an ordinary visit", () => {
+    // Nearly every visit, and the fields then ask Stripe about nothing.
+    expect(configOn("/")["returnedSecret"]).toBeUndefined()
+  })
+
+  it("is not fooled by a status somebody typed", () => {
+    /*
+     * `redirect_status=succeeded` with no secret beside it is an address
+     * bar, not a payment.
+     */
+    expect(configOn("/?redirect_status=succeeded")["returnedSecret"]).toBeUndefined()
+  })
+})

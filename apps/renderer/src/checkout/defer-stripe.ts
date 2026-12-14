@@ -11,6 +11,8 @@ import { loadStripe } from "@stripe/stripe-js"
  *
  * ## Two triggers, whichever comes first
  *
+ * Unless the caller already knows it needs Stripe — see `eager`.
+ *
  * The first focus on a form field, because somebody filling one in is about
  * to pay. And three seconds after the largest paint, because somebody
  * reading the page is also about to pay — waiting for them to touch
@@ -49,6 +51,16 @@ export interface DeferStripeOptions {
   load?: typeof loadStripe
   /** Injected in tests, where waiting three seconds takes three seconds. */
   delayMs?: number
+  /**
+   * Loads at once, without waiting for either trigger.
+   *
+   * For a page that already knows it needs Stripe: a customer coming back
+   * from their bank, whose payment cannot be read until Stripe.js is here.
+   * Deferring for them would mean waiting three seconds to tell somebody
+   * whether they have been charged, or waiting for them to touch a field
+   * they have no reason to touch.
+   */
+  eager?: boolean
 }
 
 /** Long enough to be past the paint, short enough to beat a decisive reader. */
@@ -69,7 +81,13 @@ export function deferStripe(
   options: DeferStripeOptions,
   onChange: (state: StripeState) => void,
 ): () => void {
-  const { publishableKey, account, load = loadStripe, delayMs = DELAY_AFTER_PAINT_MS } = options
+  const {
+    publishableKey,
+    account,
+    load = loadStripe,
+    delayMs = DELAY_AFTER_PAINT_MS,
+    eager = false,
+  } = options
 
   let live = true
   /*
@@ -115,6 +133,19 @@ export function deferStripe(
   function restartTimer(): void {
     if (timer !== undefined) clearTimeout(timer)
     timer = setTimeout(begin, delayMs)
+  }
+
+  if (eager) {
+    /*
+     * No listener, no observer, no timer. There is nothing left to wait
+     * for, and installing triggers for a load that has already started
+     * would be three teardowns for an event that cannot matter.
+     */
+    begin()
+
+    return () => {
+      live = false
+    }
   }
 
   document.addEventListener("focusin", onFocusIn)

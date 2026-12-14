@@ -143,7 +143,14 @@ function Mounted({ fields }: { fields: PaymentSurface }): ReactElement | null {
 
   if (state === null) return null
 
-  return <Fields quote={quoteOf()} selections={EMPTY} register={state.registerPayer} />
+  return (
+    <Fields
+      quote={quoteOf()}
+      selections={EMPTY}
+      register={state.registerPayer}
+      report={state.reportPayment}
+    />
+  )
 }
 
 function checkout(payment: PaymentSurface): ReactElement {
@@ -430,6 +437,50 @@ describe("the Payment Element on a real page", () => {
 
     await waitFor(() => {
       expect(screen.getByTestId("basket")).toHaveTextContent('"quantity":2')
+    })
+  })
+
+  it("hands the surface a way to report a payment it did not start", async () => {
+    /*
+     * A customer back from their bank. The surface is the half that can ask
+     * the processor what happened, and this component is what connects it
+     * to the checkout that shows the answer.
+     */
+    const Pay = paymentElement.renderer
+    const Reporting: PaymentSurface = ({ report }) => {
+      useEffect(() => {
+        report({ outcome: "paid", intentId: "pi_returned" })
+      }, [report])
+
+      return <div />
+    }
+
+    function Showing(): ReactElement {
+      const state = useCheckout()
+
+      return <p data-testid="outcome">{JSON.stringify(state?.paymentOutcome ?? null)}</p>
+    }
+
+    render(
+      <CheckoutProvider
+        source={priced()}
+        payment={Reporting}
+        initialItems={[{ nodeId: "prod", quantity: 1 }]}
+      >
+        <Pay
+          node={nodeOf("checkout.payment-element", { id: "pay" })}
+          props={paymentElement.defaultProps}
+          className="ck-payment"
+          mode="published"
+        >
+          {null}
+        </Pay>
+        <Showing />
+      </CheckoutProvider>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId("outcome")).toHaveTextContent("pi_returned")
     })
   })
 

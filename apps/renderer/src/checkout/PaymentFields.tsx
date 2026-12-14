@@ -8,6 +8,8 @@ import type { ReactElement } from "react"
 
 import { toStripeAppearance, type ColorScheme } from "./appearance"
 import { confirmPayment } from "./confirm"
+import { declineFor } from "./declines"
+import { outcomeFor } from "./outcome"
 import { deferStripe, type DeferStripeOptions, type StripeStatus } from "./defer-stripe"
 import { startPayment } from "./start"
 
@@ -45,6 +47,16 @@ import { startPayment } from "./start"
  * is registered closes over the mounted element and reads the basket from a
  * ref, because the press arrives long after this render.
  *
+ * ## A customer coming back from their bank
+ *
+ * A redirect-based method returns somebody to a page that has just loaded.
+ * Nothing was pressed and no payer ran, so the result is read from the url
+ * and reported rather than returned: the intent is retrieved from Stripe,
+ * because the status on the url is typed by whoever holds the browser.
+ *
+ * That visit is also the one that cannot afford the deferred load, so it
+ * does not get one.
+ *
  * ## A changed total updates the element rather than replacing it
  *
  * `elements.update` keeps what the customer has typed. Tearing the element
@@ -68,6 +80,16 @@ export interface PaymentFieldsConfig {
   sessionId: () => string | undefined
   /** Where a redirect-based payment method comes back to. */
   returnUrl: string
+  /**
+   * The payment this page was returned to, when it was.
+   *
+   * Read from the url by whoever renders the page rather than from
+   * `window` in here, so that what the fields do with it can be tested
+   * without a browser to stage a redirect in.
+   *
+   * Absent on nearly every visit.
+   */
+  returnedSecret?: string
   /** Injected in tests, where waiting three seconds takes three seconds. */
   delayMs?: number
   /** Injected in tests. The real one injects Stripe's script tag. */
@@ -88,6 +110,7 @@ export function paymentFields(
     quote,
     selections,
     register,
+    report,
   }: PaymentSurfaceProps): ReactElement {
     const [status, setStatus] = useState<StripeStatus>("waiting")
     const stripe = useRef<Stripe | null>(null)
@@ -121,6 +144,14 @@ export function paymentFields(
           account: config.account,
           ...(config.delayMs === undefined ? {} : { delayMs: config.delayMs }),
           ...(config.load === undefined ? {} : { load: config.load }),
+          /*
+           * A page somebody was sent back to needs Stripe at once. Waiting
+           * three seconds to tell them whether they have been charged, or
+           * waiting for them to touch a field they have no reason to
+           * touch, is the whole deferral working against the one visit
+           * that cannot afford it.
+           */
+          eager: config.returnedSecret !== undefined,
         },
         (state) => {
           stripe.current = state.stripe
@@ -173,6 +204,56 @@ export function paymentFields(
        */
       elements.current?.update({ amount: quote.total })
     }, [quote.total])
+
+    useEffect(() => {
+      const instance = stripe.current
+      const secret = config.returnedSecret
+
+      if (status !== "ready" || instance === null || secret === undefined) return
+
+      /*
+       * Asked once, and the status is what makes it once: the loader
+       * reports `ready` a single time, so this effect's one dependency
+       * changes to it once and never again. A flag beside that would be a
+       * guard for a case the loader cannot produce — which is what
+       * mutation testing said when removing it changed nothing.
+       *
+       * Strict mode's double mount happens while the status is still
+       * `waiting`, so both of those runs return above.
+       */
+      void instance
+        .retrievePaymentIntent(secret)
+        .then((result) => {
+          /*
+           * Stripe's answer and nothing else. The url also carries a
+           * status, and it is the one piece of a return that must not be
+           * trusted — see `returned.ts`.
+           */
+          report(
+            result.error === undefined
+              ? outcomeFor(result.paymentIntent)
+              : { outcome: "failed", decline: declineFor(result.error) },
+          )
+        })
+        .catch(() => {
+          /*
+           * The request itself failed: the customer is back from their bank
+           * on a connection that has since gone. Saying nothing would leave
+           * somebody who may well have paid looking at a checkout that
+           * behaves as though they had not.
+           */
+          report({
+            outcome: "failed",
+            decline: {
+              message:
+                "We could not check your payment. Please refresh, and contact us before paying again.",
+              reason: "retrieve-failed",
+            },
+          })
+        })
+      // `report` is the provider's and does not change under a mounted
+      // checkout; listing it would be listing a constant.
+    }, [status])
 
     useEffect(() => {
       const instance = stripe.current

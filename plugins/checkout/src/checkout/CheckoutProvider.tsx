@@ -86,6 +86,15 @@ export interface CheckoutState {
   pay: () => void
   /** Offered by the payment fields. See `PaymentSurfaceProps.register`. */
   registerPayer: (payer: Payer) => () => void
+  /**
+   * How a payment ended that this checkout did not start.
+   *
+   * A customer returning from their bank arrives at a page that has just
+   * loaded. Nothing was pressed and no payer ran, so there is no attempt to
+   * attach the answer to — it simply becomes the last outcome, which is
+   * what every component showing one already reads.
+   */
+  reportPayment: (outcome: PaymentOutcome) => void
 }
 
 export interface RejectedCoupon {
@@ -381,6 +390,10 @@ export function CheckoutProvider({
     }
   }, [])
 
+  const reportPayment = useCallback((outcome: PaymentOutcome) => {
+    setPaymentOutcome(outcome)
+  }, [])
+
   /*
    * In flight, in a ref as well as in state.
    *
@@ -445,6 +458,7 @@ export function CheckoutProvider({
       chooseShipping,
       pay,
       registerPayer,
+      reportPayment,
     }),
     [
       selections,
@@ -463,6 +477,7 @@ export function CheckoutProvider({
       chooseShipping,
       pay,
       registerPayer,
+      reportPayment,
     ],
   )
 

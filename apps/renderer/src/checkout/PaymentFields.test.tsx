@@ -4,6 +4,7 @@ import type { Quote, Selections } from "@checkout-studio/types"
 import type { Stripe } from "@stripe/stripe-js"
 import type { Payer, PaymentOutcome } from "@checkout-studio/plugin-checkout"
 import { act, cleanup, render, screen } from "@testing-library/react"
+import { StrictMode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { paymentFields } from "./PaymentFields"
@@ -47,6 +48,9 @@ const THEME: CheckoutTheme = {
  */
 const register = (): (() => void) => () => undefined
 
+/** Records what the fields tell the checkout about a payment it did not start. */
+const reported = vi.fn<(outcome: PaymentOutcome) => void>()
+
 /** Records what the fields offer the checkout. */
 const registered = vi.fn<(payer: Payer) => () => void>(() => unregister)
 const unregister = vi.fn()
@@ -75,9 +79,11 @@ const create = vi.fn(() => ({ mount: mountEl, destroy }))
 const update = vi.fn()
 const elements = vi.fn((_options?: unknown) => ({ create, update }))
 
+const retrieve = vi.fn()
+
 /** Stripe.js as the loader would eventually hand it over. */
 function stripe(): unknown {
-  return { elements }
+  return { elements, retrievePaymentIntent: retrieve }
 }
 
 /** Resolves on the loader's own timer, which the tests drive. */
@@ -128,7 +134,9 @@ describe("before there is anything to type into", () => {
   it("says the fields are coming rather than showing an empty box", () => {
     const Fields = fieldsFor()
 
-    render(<Fields quote={quoteOf()} register={register} selections={SELECTIONS} />)
+    render(
+      <Fields quote={quoteOf()} register={register} selections={SELECTIONS} report={reported} />,
+    )
 
     expect(screen.getByRole("status").textContent).toMatch(/will appear here/i)
   })
@@ -142,7 +150,9 @@ describe("before there is anything to type into", () => {
      */
     const Fields = fieldsFor(vi.fn(() => new Promise<Stripe | null>(() => undefined)))
 
-    render(<Fields quote={quoteOf()} register={register} selections={SELECTIONS} />)
+    render(
+      <Fields quote={quoteOf()} register={register} selections={SELECTIONS} report={reported} />,
+    )
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(20)
@@ -154,7 +164,9 @@ describe("before there is anything to type into", () => {
   it("says so plainly when Stripe will not load at all", async () => {
     const Fields = fieldsFor(loader(null))
 
-    await withStripe(<Fields quote={quoteOf()} register={register} selections={SELECTIONS} />)
+    await withStripe(
+      <Fields quote={quoteOf()} register={register} selections={SELECTIONS} report={reported} />,
+    )
 
     expect(screen.getByRole("status").textContent).toMatch(/could not load/i)
   })
@@ -164,7 +176,14 @@ describe("once Stripe is there", () => {
   it("builds the element for the quote's total, in deferred mode", async () => {
     const Fields = fieldsFor()
 
-    await withStripe(<Fields quote={quoteOf(4999)} register={register} selections={SELECTIONS} />)
+    await withStripe(
+      <Fields
+        quote={quoteOf(4999)}
+        register={register}
+        selections={SELECTIONS}
+        report={reported}
+      />,
+    )
 
     expect(elements).toHaveBeenCalledWith(
       expect.objectContaining({ mode: "payment", amount: 4999, currency: "gbp" }),
@@ -182,7 +201,9 @@ describe("once Stripe is there", () => {
     const load = loader()
     const Fields = fieldsFor(load)
 
-    await withStripe(<Fields quote={quoteOf()} register={register} selections={SELECTIONS} />)
+    await withStripe(
+      <Fields quote={quoteOf()} register={register} selections={SELECTIONS} report={reported} />,
+    )
 
     expect(load).toHaveBeenCalledWith("pk_test_123", { stripeAccount: "acct_merchant" })
   })
@@ -190,7 +211,9 @@ describe("once Stripe is there", () => {
   it("dresses it in the merchant's theme", async () => {
     const Fields = fieldsFor()
 
-    await withStripe(<Fields quote={quoteOf()} register={register} selections={SELECTIONS} />)
+    await withStripe(
+      <Fields quote={quoteOf()} register={register} selections={SELECTIONS} report={reported} />,
+    )
 
     const options = elements.mock.calls[0]?.[0] as
       { appearance?: { variables?: Record<string, string> } } | undefined
@@ -201,7 +224,9 @@ describe("once Stripe is there", () => {
   it("stops saying anything about waiting", async () => {
     const Fields = fieldsFor()
 
-    await withStripe(<Fields quote={quoteOf()} register={register} selections={SELECTIONS} />)
+    await withStripe(
+      <Fields quote={quoteOf()} register={register} selections={SELECTIONS} report={reported} />,
+    )
 
     expect(screen.queryByRole("status")).toBeNull()
   })
@@ -211,10 +236,22 @@ describe("when the basket changes", () => {
   it("updates the element rather than replacing it", async () => {
     const Fields = fieldsFor()
     const { rerender } = await withStripe(
-      <Fields quote={quoteOf(1999)} register={register} selections={SELECTIONS} />,
+      <Fields
+        quote={quoteOf(1999)}
+        register={register}
+        selections={SELECTIONS}
+        report={reported}
+      />,
     )
 
-    rerender(<Fields quote={quoteOf(2498)} register={register} selections={SELECTIONS} />)
+    rerender(
+      <Fields
+        quote={quoteOf(2498)}
+        register={register}
+        selections={SELECTIONS}
+        report={reported}
+      />,
+    )
 
     expect(update).toHaveBeenCalledWith({ amount: 2498 })
     expect(destroy).not.toHaveBeenCalled()
@@ -226,11 +263,30 @@ describe("when the basket changes", () => {
     // added a gift wrap.
     const Fields = fieldsFor()
     const { rerender } = await withStripe(
-      <Fields quote={quoteOf(1999)} register={register} selections={SELECTIONS} />,
+      <Fields
+        quote={quoteOf(1999)}
+        register={register}
+        selections={SELECTIONS}
+        report={reported}
+      />,
     )
 
-    rerender(<Fields quote={quoteOf(2498)} register={register} selections={SELECTIONS} />)
-    rerender(<Fields quote={quoteOf(2997)} register={register} selections={SELECTIONS} />)
+    rerender(
+      <Fields
+        quote={quoteOf(2498)}
+        register={register}
+        selections={SELECTIONS}
+        report={reported}
+      />,
+    )
+    rerender(
+      <Fields
+        quote={quoteOf(2997)}
+        register={register}
+        selections={SELECTIONS}
+        report={reported}
+      />,
+    )
 
     expect(mountEl).toHaveBeenCalledTimes(1)
   })
@@ -240,7 +296,7 @@ describe("leaving the page", () => {
   it("takes the element down with it", async () => {
     const Fields = fieldsFor()
     const { unmount } = await withStripe(
-      <Fields quote={quoteOf()} register={register} selections={SELECTIONS} />,
+      <Fields quote={quoteOf()} register={register} selections={SELECTIONS} report={reported} />,
     )
 
     unmount()
@@ -257,7 +313,9 @@ describe("offering the checkout a way to pay", () => {
      */
     const Fields = fieldsFor()
 
-    render(<Fields quote={quoteOf()} register={registered} selections={SELECTIONS} />)
+    render(
+      <Fields quote={quoteOf()} register={registered} selections={SELECTIONS} report={reported} />,
+    )
 
     expect(registered).not.toHaveBeenCalled()
   })
@@ -265,7 +323,9 @@ describe("offering the checkout a way to pay", () => {
   it("offers one once the element is mounted", async () => {
     const Fields = fieldsFor()
 
-    await withStripe(<Fields quote={quoteOf()} register={registered} selections={SELECTIONS} />)
+    await withStripe(
+      <Fields quote={quoteOf()} register={registered} selections={SELECTIONS} report={reported} />,
+    )
 
     expect(registered).toHaveBeenCalledTimes(1)
   })
@@ -273,7 +333,7 @@ describe("offering the checkout a way to pay", () => {
   it("takes it back when the fields go", async () => {
     const Fields = fieldsFor()
     const { unmount } = await withStripe(
-      <Fields quote={quoteOf()} register={registered} selections={SELECTIONS} />,
+      <Fields quote={quoteOf()} register={registered} selections={SELECTIONS} report={reported} />,
     )
 
     unmount()
@@ -294,7 +354,7 @@ describe("the payer it offers", () => {
   }> {
     const Fields = fieldsFor()
     const { rerender } = await withStripe(
-      <Fields quote={quote} register={registered} selections={selections} />,
+      <Fields quote={quote} register={registered} selections={selections} report={reported} />,
     )
     const payer = registered.mock.calls[0]?.[0]
 
@@ -351,7 +411,9 @@ describe("the payer it offers", () => {
     const changed: Selections = { items: [{ nodeId: "prod", quantity: 3 }], bumps: ["bump"] }
     const { payer, rerender, Fields } = await payerFor()
 
-    rerender(<Fields quote={quoteOf(5997)} register={registered} selections={changed} />)
+    rerender(
+      <Fields quote={quoteOf(5997)} register={registered} selections={changed} report={reported} />,
+    )
     await payer()
     const input = vi.mocked(confirmPayment).mock.calls[0]?.[0]
 
@@ -389,7 +451,9 @@ describe("the payer it offers", () => {
       returnUrl: "https://shop.example/checkout",
     })
 
-    await withStripe(<Fields quote={quoteOf()} register={registered} selections={SELECTIONS} />)
+    await withStripe(
+      <Fields quote={quoteOf()} register={registered} selections={SELECTIONS} report={reported} />,
+    )
     session.id = "ses_later"
 
     const payer = registered.mock.calls[0]?.[0]
@@ -400,5 +464,189 @@ describe("the payer it offers", () => {
     await input?.start()
 
     expect(startPayment).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "ses_later" }))
+  })
+})
+
+describe("a customer coming back from their bank", () => {
+  /** The fields as a returned-to page builds them. */
+  function returnedFields(load = loader()): ReturnType<typeof fieldsFor> {
+    return paymentFields({
+      publishableKey: "pk_test_123",
+      account: "acct_merchant",
+      theme: THEME,
+      scheme: "light",
+      delayMs: 10,
+      load,
+      ...WIRING,
+      returnedSecret: "pi_1_secret_abc",
+    })
+  }
+
+  it("does not wait for a trigger before loading Stripe", async () => {
+    /*
+     * The whole of the deferred load working against the one visit that
+     * cannot afford it. Waiting three seconds to tell somebody whether
+     * they have been charged, or waiting for them to touch a field they
+     * have no reason to touch, is the wrong trade on this page.
+     */
+    const load = loader()
+    const Fields = returnedFields(load)
+
+    render(
+      <Fields quote={quoteOf()} register={registered} selections={SELECTIONS} report={reported} />,
+    )
+
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+
+  it("asks Stripe about the payment named on the url", async () => {
+    retrieve.mockResolvedValue({ paymentIntent: { id: "pi_1", status: "succeeded" } })
+    const Fields = returnedFields()
+
+    await withStripe(
+      <Fields quote={quoteOf()} register={registered} selections={SELECTIONS} report={reported} />,
+    )
+
+    expect(retrieve).toHaveBeenCalledWith("pi_1_secret_abc")
+  })
+
+  it("tells the checkout the money was taken", async () => {
+    retrieve.mockResolvedValue({ paymentIntent: { id: "pi_1", status: "succeeded" } })
+    const Fields = returnedFields()
+
+    await withStripe(
+      <Fields quote={quoteOf()} register={registered} selections={SELECTIONS} report={reported} />,
+    )
+
+    expect(reported).toHaveBeenCalledWith({ outcome: "paid", intentId: "pi_1" })
+  })
+
+  it("does not call an accepted payment a complete one", async () => {
+    retrieve.mockResolvedValue({ paymentIntent: { id: "pi_1", status: "processing" } })
+    const Fields = returnedFields()
+
+    await withStripe(
+      <Fields quote={quoteOf()} register={registered} selections={SELECTIONS} report={reported} />,
+    )
+
+    expect(reported).toHaveBeenCalledWith({ outcome: "pending", intentId: "pi_1" })
+  })
+
+  it("says what the card said when the bank refused", async () => {
+    retrieve.mockResolvedValue({
+      error: { type: "card_error", code: "card_declined", decline_code: "insufficient_funds" },
+    })
+    const Fields = returnedFields()
+
+    await withStripe(
+      <Fields quote={quoteOf()} register={registered} selections={SELECTIONS} report={reported} />,
+    )
+
+    expect(reported).toHaveBeenCalledWith({
+      outcome: "failed",
+      decline: {
+        message: "Your card doesn't have enough funds. Try another card.",
+        reason: "insufficient_funds",
+      },
+    })
+  })
+
+  it("says something when it cannot ask at all", async () => {
+    /*
+     * Back from the bank on a connection that has since gone. Saying
+     * nothing would leave somebody who may well have paid looking at a
+     * checkout that behaves as though they had not.
+     */
+    retrieve.mockRejectedValue(new Error("offline"))
+    const Fields = returnedFields()
+
+    await withStripe(
+      <Fields quote={quoteOf()} register={registered} selections={SELECTIONS} report={reported} />,
+    )
+
+    expect(reported).toHaveBeenCalledWith(
+      expect.objectContaining({
+        outcome: "failed",
+        decline: expect.objectContaining({ reason: "retrieve-failed" }),
+      }),
+    )
+  })
+
+  it("warns them before paying twice", async () => {
+    retrieve.mockRejectedValue(new Error("offline"))
+    const Fields = returnedFields()
+
+    await withStripe(
+      <Fields quote={quoteOf()} register={registered} selections={SELECTIONS} report={reported} />,
+    )
+
+    expect(vi.mocked(reported).mock.calls[0]?.[0]).toMatchObject({
+      decline: { message: expect.stringContaining("before paying again") as unknown as string },
+    })
+  })
+
+  it("asks once even where React mounts the effect twice", async () => {
+    /*
+     * Strict mode runs an effect, tears it down and runs it again. Without
+     * a guard that is two requests for an answer that cannot change — and
+     * it is how every developer on this project would see the page.
+     */
+    retrieve.mockResolvedValue({ paymentIntent: { id: "pi_1", status: "succeeded" } })
+    const Fields = returnedFields()
+
+    await withStripe(
+      <StrictMode>
+        <Fields quote={quoteOf()} register={registered} selections={SELECTIONS} report={reported} />
+      </StrictMode>,
+    )
+
+    expect(retrieve).toHaveBeenCalledTimes(1)
+  })
+
+  it("asks once, however often the page renders again", async () => {
+    retrieve.mockResolvedValue({ paymentIntent: { id: "pi_1", status: "succeeded" } })
+    const Fields = returnedFields()
+
+    const { rerender } = await withStripe(
+      <Fields quote={quoteOf()} register={registered} selections={SELECTIONS} report={reported} />,
+    )
+
+    rerender(
+      <Fields
+        quote={quoteOf(2498)}
+        register={registered}
+        selections={SELECTIONS}
+        report={reported}
+      />,
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100)
+    })
+
+    expect(retrieve).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("an ordinary visit", () => {
+  it("asks Stripe about no payment at all", async () => {
+    // Nearly every visit. A checkout that asked about a payment on every
+    // page load would be asking about one nobody has made.
+    const Fields = fieldsFor()
+
+    await withStripe(
+      <Fields quote={quoteOf()} register={registered} selections={SELECTIONS} report={reported} />,
+    )
+
+    expect(retrieve).not.toHaveBeenCalled()
+  })
+
+  it("tells the checkout nothing", async () => {
+    const Fields = fieldsFor()
+
+    await withStripe(
+      <Fields quote={quoteOf()} register={registered} selections={SELECTIONS} report={reported} />,
+    )
+
+    expect(reported).not.toHaveBeenCalled()
   })
 })
