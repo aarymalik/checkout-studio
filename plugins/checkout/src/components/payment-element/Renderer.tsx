@@ -87,6 +87,7 @@ export function PaymentElementRenderer({ className, props }: ComponentRenderProp
         quote={checkout.quote}
         selections={checkout.selections}
         register={checkout.registerPayer}
+        report={checkout.reportPayment}
       />
     </div>
   )

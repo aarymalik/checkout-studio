@@ -101,6 +101,7 @@ function Mounted({ fields }: { fields: PaymentSurface }): ReactElement | null {
         quote={quoteOf()}
         selections={checkout.selections}
         register={checkout.registerPayer}
+        report={checkout.reportPayment}
       />
       <p data-testid="total">{checkout.quote === null ? "none" : String(checkout.quote.total)}</p>
     </>
@@ -459,6 +460,65 @@ describe("what it says afterwards", () => {
     await press()
 
     expect(payer).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe("a payment the checkout did not start", () => {
+  it("is shown like any other, because that is what it is", async () => {
+    /*
+     * A customer back from their bank arrives at a page that has just
+     * loaded. Nothing was pressed and no payer ran, and the answer still
+     * has to reach the person looking at it.
+     */
+    function Reporting(): ReactElement {
+      const checkout = useCheckout()
+      const report = checkout?.reportPayment
+
+      useEffect(() => {
+        report?.({ outcome: "paid", intentId: "pi_1" })
+      }, [report])
+
+      return <div />
+    }
+
+    render(
+      <CheckoutProvider source={priced()} payment={SilentFields} initialItems={BASKET}>
+        <Reporting />
+        <Pressable />
+      </CheckoutProvider>,
+    )
+
+    await waitFor(() => {
+      expect(status()).toHaveTextContent("Your payment is complete")
+    })
+  })
+
+  it("says what went wrong where it went wrong", async () => {
+    function Reporting(): ReactElement {
+      const checkout = useCheckout()
+      const report = checkout?.reportPayment
+
+      useEffect(() => {
+        report?.({
+          outcome: "failed",
+          decline: { message: "That card has expired.", reason: "expired_card" },
+        })
+      }, [report])
+
+      return <div />
+    }
+
+    render(
+      <CheckoutProvider source={priced()} payment={SilentFields} initialItems={BASKET}>
+        <Reporting />
+        <Pressable />
+      </CheckoutProvider>,
+    )
+
+    await waitFor(() => {
+      expect(status()).toHaveTextContent("That card has expired.")
+    })
+    expect(status().className).toContain("ck-pay-failed")
   })
 })
 

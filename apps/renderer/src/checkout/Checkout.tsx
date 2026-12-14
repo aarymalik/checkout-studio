@@ -7,6 +7,7 @@ import type { ReactElement, ReactNode } from "react"
 
 import type { ColorScheme } from "./appearance"
 import { paymentFields } from "./PaymentFields"
+import { returnedSecret } from "./returned"
 import { checkoutSource } from "./source"
 
 /**
@@ -118,6 +119,18 @@ export function Checkout({
            * url this component can know is the one it is being rendered at.
            */
           returnUrl: typeof window === "undefined" ? "" : window.location.href,
+          /*
+           * Whether this page is one somebody was sent back to. Read here
+           * rather than inside the fields so that what they do with it can
+           * be tested without a browser to stage a redirect in.
+           */
+          ...(typeof window === "undefined"
+            ? {}
+            : (() => {
+                const secret = returnedSecret(window.location.search)
+
+                return secret === undefined ? {} : { returnedSecret: secret }
+              })()),
         }),
   )
 

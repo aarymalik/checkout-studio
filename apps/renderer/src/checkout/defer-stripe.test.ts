@@ -288,6 +288,54 @@ describe("deferStripe", () => {
     })
   })
 
+  describe("a caller that already knows it needs Stripe", () => {
+    it("loads at once, without waiting for anything", () => {
+      /*
+       * A customer back from their bank. Waiting three seconds to tell them
+       * whether they have been charged, or waiting for them to touch a
+       * field they have no reason to touch, is the deferral working against
+       * the one visit that cannot afford it.
+       */
+      start({ eager: true })
+
+      expect(load).toHaveBeenCalledTimes(1)
+    })
+
+    it("watches for a paint it is not waiting for", () => {
+      // Nothing left to observe, and an observer installed for a load
+      // already underway is a teardown for an event that cannot matter.
+      start({ eager: true })
+
+      expect(observers).toHaveLength(0)
+    })
+
+    it("does not load a second time when a field is touched", () => {
+      start({ eager: true })
+
+      field().focus()
+
+      expect(load).toHaveBeenCalledTimes(1)
+    })
+
+    it("does not load a second time when the delay runs out", () => {
+      start({ eager: true })
+
+      vi.advanceTimersByTime(10_000)
+
+      expect(load).toHaveBeenCalledTimes(1)
+    })
+
+    it("stops reporting once it is let go", async () => {
+      start({ eager: true })
+
+      stop?.()
+      stop = undefined
+      await vi.runAllTimersAsync()
+
+      expect(states.filter((state) => state.status === "ready")).toHaveLength(0)
+    })
+  })
+
   it("names the connected account the charge is created on", () => {
     start({ account: "acct_1" })
 

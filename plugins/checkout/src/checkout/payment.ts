@@ -28,6 +28,20 @@ export interface PaymentSurfaceProps {
    */
   register: (payer: Payer) => () => void
   /**
+   * Tells the checkout how a payment ended that it did not start.
+   *
+   * A redirect-based method takes the customer away to their bank and
+   * brings them back to a page that has just loaded: nothing was pressed,
+   * no payer ran, and the result is waiting in the url. The surface is the
+   * half that can ask the processor what happened, so it is the half that
+   * reports it.
+   *
+   * Separate from `register` because the two are opposite directions. One
+   * offers the checkout a way to start something; this hands it the end of
+   * something already over.
+   */
+  report: (outcome: PaymentOutcome) => void
+  /**
    * The quote being paid.
    *
    * Passed rather than read from context so that a surface cannot be asked

@@ -804,6 +804,39 @@ Absent means an ordinary visit, which is nearly every visit. A checkout that
 asked Stripe about a payment on every page load would be asking about a
 payment nobody has made.
 
+Wiring those up finishes step 9. `PaymentSurfaceProps` gained `report`,
+which is the opposite direction from `register`: one offers the checkout a
+way to start something, the other hands it the end of something already
+over. A customer back from their bank arrives at a page that has just
+loaded — nothing was pressed and no payer ran — so the surface asks Stripe
+what happened and reports it, and it becomes the last outcome, which every
+component showing one already reads.
+
+That visit is also the one that cannot afford the deferred load, so
+`deferStripe` gained `eager`. Waiting three seconds to tell somebody whether
+they have been charged, or waiting for them to touch a field they have no
+reason to touch, is the whole of step 10 working against the single page
+that needs Stripe immediately. An eager load installs no listener, no
+observer and no timer: there is nothing left to wait for.
+
+A retrieval that fails is reported rather than swallowed. The customer is
+back from their bank on a connection that has since gone, and saying nothing
+would leave somebody who may well have paid looking at a checkout behaving
+as though they had not — so they are told to check before paying again.
+
+The retrieval happens once because the loader reports `ready` once, and that
+status is the effect's only dependency. A flag beside it looked prudent and
+was unreachable: removing it changed nothing any test could see, which is
+mutation testing's definition of dead code. Strict mode's double mount
+happens while the status is still `waiting`, so both of those runs return
+early — there is a test for that, since it is how every developer on this
+project sees the page.
+
+What this does not yet do is end the checkout. The customer returns to the
+page they left, which still shows a cart and a button, with a message saying
+their payment is complete. The right answer is an order and somewhere to
+send them, and both arrive with step 14.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
