@@ -779,11 +779,30 @@ already drawn that message under the field that is wrong, and
 error-handling.md's "form state preserved entirely" is about not disturbing
 somebody with one field left.
 
-What is left of the flow is the return from a redirect. `returnUrl` is the
-page the customer was on, which is right and not yet enough — a method that
-leaves to a bank comes back to a checkout that does not read the result out
-of the query string. Card payments, which is almost all of them, never
-leave.
+The return from a redirect starts with two pieces that are only arithmetic.
+
+`checkout/outcome.ts` is what an intent's state means, moved out of
+`confirm.ts` so that there is one of it. A payment is read twice — when
+confirmation returns in the request, and when a customer comes back from
+their bank — and a page that called the same intent paid in one place and
+failed in the other would be worse than one that was wrong consistently.
+
+`checkout/returned.ts` reads what Stripe puts on the return url, and the
+interesting part is what it refuses to read. Stripe sends back the intent,
+its client secret and a `redirect_status`. The status is the one piece that
+must not be trusted: a query string is typed by whoever is holding the
+browser, so a checkout that believed `redirect_status=succeeded` would hand
+a free order to anybody who can edit an address bar. Stripe's own
+documentation says to retrieve the intent instead, and that is why.
+
+The secret is not a credential in the same sense. It lets the holder ask
+Stripe about one intent, and asking is exactly what settles the question —
+whatever Stripe answers is the truth about that payment, and a secret
+somebody invented names no intent at all.
+
+Absent means an ordinary visit, which is nearly every visit. A checkout that
+asked Stripe about a payment on every page load would be asking about a
+payment nobody has made.
 
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned

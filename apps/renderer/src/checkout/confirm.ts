@@ -1,7 +1,8 @@
 import type { PaymentOutcome } from "@checkout-studio/plugin-checkout"
 import type { Stripe, StripeElements } from "@stripe/stripe-js"
 
-import { declineFor, genericDecline } from "./declines"
+import { declineFor } from "./declines"
+import { outcomeFor } from "./outcome"
 import type { PaymentStart } from "./start"
 
 /**
@@ -96,16 +97,11 @@ export async function confirmPayment(input: ConfirmInput): Promise<PaymentOutcom
 
   if (result.error !== undefined) return { outcome: "failed", decline: declineFor(result.error) }
 
-  const intent = result.paymentIntent
-
-  if (intent.status === "succeeded") return { outcome: "paid", intentId: intent.id }
-  if (intent.status === "processing") return { outcome: "pending", intentId: intent.id }
-
   /*
-   * Everything else is a payment that did not happen: a method that needs
-   * an action Stripe could not take, or an intent back where it started.
-   * The status is the reason, because which one it was is the first thing
-   * anybody reading the log will want.
+   * Read by `outcome.ts`, which a customer returning from their bank reads
+   * too. One definition, because a page that called the same intent paid
+   * here and failed there would be worse than one that was wrong
+   * consistently.
    */
-  return { outcome: "failed", decline: genericDecline(intent.status) }
+  return outcomeFor(result.paymentIntent)
 }
