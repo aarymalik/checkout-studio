@@ -864,6 +864,41 @@ whose comment has said since the pricing engine was written that step 12
 exists to stop it happening. It happens at publish time now instead of to a
 customer watching a total that never arrives.
 
+Step 13 begins with verification alone, because it is the one part of the
+pipeline that cannot be retried into correctness.
+`services/stripe/webhooks/signature.ts` takes the raw body, the
+`stripe-signature` header and the endpoint secret, and answers accepted or
+one of three refusals — malformed, stale, mismatch. They are separated for
+the log rather than for the caller: a malformed header is usually somebody
+scanning, a stale one is a retry or a clock, and a mismatch is the one that
+means a well-formed delivery was signed by something that is not Stripe. All
+three will get the same 400, because telling a caller which part of its
+forgery was wrong only helps the caller.
+
+The body has to be the bytes that arrived. A digest is over formatting as
+much as content, so a route that parses before verifying can never make a
+real delivery verify — which is why the function takes text and the route
+will read the body once, before anything touches it.
+
+Two decisions are worth knowing. The age check is one-sided: a timestamp from
+the future is accepted, because our clock is the one more likely to be wrong
+and a server running a minute slow would otherwise refuse every live delivery
+while looking healthy — and a future timestamp still has to be signed, which
+is the thing an attacker cannot do. On the stroke of five minutes a delivery
+is still good, the reading `hasExpired` already took of a quote's deadline.
+And a secret shorter than 32 characters throws rather than refusing, because
+an unset environment variable arrives as an empty string and HMAC with an
+empty key is something any caller can compute — a missing secret would turn
+the gate into a formality on a server that looked configured.
+
+Only `v1` is accepted. Stripe's test tooling also sends `v0`, which signs the
+body alone and is replayable by anyone who ever saw one delivery; accepting
+it because it is present in test mode is how test mode becomes a bypass.
+Several `v1` values are accepted, which is what Stripe sends while an
+endpoint secret is being rolled, and every one is compared even after one has
+matched — a comparison that stopped early would tell a patient caller how
+much of a signature it had guessed.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
