@@ -6,12 +6,21 @@ import {
   cartWithoutProduct,
   checkoutValidators,
   duplicateCoupon,
+  duplicatePayment,
+  missingCurrency,
+  paymentWithoutProduct,
+  productWithoutPayment,
   totalWithoutProduct,
 } from "../src/validators"
 import { nodeOf } from "./support"
 
 /** A page holding these component types, in this order. */
-function pageOf(types: readonly string[]): CheckoutSchema {
+/*
+ * `null` is a page that has not set a currency, not a default parameter
+ * dressed as one. Passing `undefined` for that would quietly take the
+ * default and test the opposite of what it says.
+ */
+function pageOf(types: readonly string[], currency: string | null = "GBP"): CheckoutSchema {
   const base = createDocument({
     projectId: "prj_t",
     pageId: "pag_t",
@@ -30,6 +39,10 @@ function pageOf(types: readonly string[]): CheckoutSchema {
 
   return {
     ...base,
+    settings:
+      currency === null
+        ? (({ currency: _unset, ...rest }) => rest)(base.settings)
+        : { ...base.settings, currency },
     nodes: { ...nodes, [base.root]: { ...root, children: ids } },
   }
 }
@@ -142,7 +155,7 @@ describe("two coupon fields", () => {
 
 describe("the set of rules", () => {
   it("is what the plugin registers", () => {
-    expect(checkoutValidators).toHaveLength(3)
+    expect(checkoutValidators).toHaveLength(7)
   })
 
   it("gives each a unique name under this plugin", () => {
@@ -167,5 +180,131 @@ describe("the set of rules", () => {
         expect(issue.rule).toBe(validator.rule)
       }
     }
+  })
+})
+
+describe("a page that takes a payment", () => {
+  const PAY = "checkout.payment-element"
+  const PRODUCT = "checkout.product-card"
+
+  describe("with nothing for sale", () => {
+    it("refuses to publish", () => {
+      /*
+       * The provider never asks for a quote for an empty cart, so the total
+       * never arrives and the element waits for ever — a checkout that
+       * looks like it is still loading, permanently.
+       */
+      const [issue] = paymentWithoutProduct.validate(pageOf([PAY]))
+
+      expect(issue?.severity).toBe("error")
+      expect(issue?.message).toMatch(/nothing for sale/i)
+    })
+
+    it("points at the element that has no total", () => {
+      const [issue] = paymentWithoutProduct.validate(pageOf([PAY]))
+
+      expect(issue?.nodeIds).toEqual([`${PAY}-0`])
+    })
+
+    it("is content once there is something to sell", () => {
+      expect(paymentWithoutProduct.validate(pageOf([PRODUCT, PAY]))).toEqual([])
+    })
+
+    it("says nothing about a page that takes no payment at all", () => {
+      // Most published pages. A landing page is not a broken checkout.
+      expect(paymentWithoutProduct.validate(pageOf(["marketing.testimonial"]))).toEqual([])
+    })
+  })
+
+  describe("and a page selling with no way to pay", () => {
+    it("refuses to publish", () => {
+      /*
+       * A cart lives in the page that holds it and does not survive a
+       * navigation, so a Product Card anywhere else fills a basket nobody
+       * can empty.
+       */
+      const [issue] = productWithoutPayment.validate(pageOf([PRODUCT]))
+
+      expect(issue?.severity).toBe("error")
+      expect(issue?.message).toMatch(/no way to pay/i)
+    })
+
+    it("points at what is for sale", () => {
+      const [issue] = productWithoutPayment.validate(pageOf([PRODUCT, "checkout.order-summary"]))
+
+      expect(issue?.nodeIds).toEqual([`${PRODUCT}-0`])
+    })
+
+    it("is content once there is one", () => {
+      expect(productWithoutPayment.validate(pageOf([PRODUCT, PAY]))).toEqual([])
+    })
+
+    it("says nothing about a page selling nothing", () => {
+      expect(productWithoutPayment.validate(pageOf(["marketing.faq"]))).toEqual([])
+    })
+  })
+
+  describe("twice over", () => {
+    it("refuses to publish", () => {
+      /*
+       * An error where two coupon fields are a warning. Each element mounts
+       * its own card field and registers its own way to pay, and only one
+       * registration survives — so somebody can type a card into the field
+       * that is not taking the payment.
+       */
+      const [issue] = duplicatePayment.validate(pageOf([PRODUCT, PAY, PAY]))
+
+      expect(issue?.severity).toBe("error")
+      expect(issue?.message).toMatch(/2 Payment Elements/)
+    })
+
+    it("points at both of them, because either could be the one to go", () => {
+      const [issue] = duplicatePayment.validate(pageOf([PRODUCT, PAY, PAY]))
+
+      expect(issue?.nodeIds).toEqual([`${PAY}-1`, `${PAY}-2`])
+    })
+
+    it("counts them all when there are more than two", () => {
+      const [issue] = duplicatePayment.validate(pageOf([PRODUCT, PAY, PAY, PAY]))
+
+      expect(issue?.message).toMatch(/3 Payment Elements/)
+    })
+
+    it("is fine as one", () => {
+      expect(duplicatePayment.validate(pageOf([PRODUCT, PAY]))).toEqual([])
+    })
+
+    it("is fine as none", () => {
+      expect(duplicatePayment.validate(pageOf([PRODUCT]))).toEqual([])
+    })
+  })
+
+  describe("in no currency at all", () => {
+    it("refuses to publish", () => {
+      /*
+       * The pricing engine refuses a page that has not set one, so every
+       * quote on it would fail — caught here rather than by a customer
+       * watching a total never arrive.
+       */
+      const [issue] = missingCurrency.validate(pageOf([PRODUCT, PAY], null))
+
+      expect(issue?.severity).toBe("error")
+      expect(issue?.message).toMatch(/no currency set/i)
+    })
+
+    it("refuses an empty one as firmly as a missing one", () => {
+      const [issue] = missingCurrency.validate(pageOf([PRODUCT, PAY], ""))
+
+      expect(issue?.severity).toBe("error")
+    })
+
+    it("is content once the page says what its prices are in", () => {
+      expect(missingCurrency.validate(pageOf([PRODUCT, PAY], "USD"))).toEqual([])
+    })
+
+    it("says nothing about a page with no prices on it", () => {
+      // A landing page has no currency and needs none.
+      expect(missingCurrency.validate(pageOf(["marketing.faq"], null))).toEqual([])
+    })
   })
 })
