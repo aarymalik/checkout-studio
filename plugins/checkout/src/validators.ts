@@ -26,6 +26,7 @@ import type { DocumentValidatorRegistration, ValidationIssue } from "@checkout-s
  */
 
 const PRODUCT = "checkout.product-card"
+const PAYMENT = "checkout.payment-element"
 
 /**
  * Components that act on a cart.
@@ -139,8 +140,142 @@ export const duplicateCoupon: DocumentValidatorRegistration = {
   },
 }
 
+/**
+ * The four payment rules, and why all four are errors.
+ *
+ * The others on this page draw a line at "could a customer be misled or
+ * stuck". These are all on the wrong side of it, because each produces a
+ * page that looks like a shop and cannot take money — which
+ * stripe-integration.md calls worse than a page that says it cannot.
+ *
+ * A merchant finds out at publish time or a customer finds out holding a
+ * card. Only one of those is recoverable.
+ */
+
+export const PAYMENT_WITHOUT_PRODUCT_RULE = "checkout.payment-without-product"
+
+export const paymentWithoutProduct: DocumentValidatorRegistration = {
+  rule: PAYMENT_WITHOUT_PRODUCT_RULE,
+  label: "Anything that takes a payment has something to sell",
+  validate: (document) => {
+    const paying = nodesOf(document, new Set([PAYMENT]))
+
+    if (paying.length === 0 || hasProduct(document)) return []
+
+    /*
+     * The mirror of cart-without-product, and an error for the same reason:
+     * the field would ask somebody to pay for an order with nothing in it.
+     * The provider never asks for a quote for an empty cart, so the total
+     * never arrives and the element waits for ever — a checkout that looks
+     * like it is still loading, permanently.
+     */
+    const issue: ValidationIssue = {
+      rule: PAYMENT_WITHOUT_PRODUCT_RULE,
+      severity: "error",
+      message:
+        "This page has nothing for sale, so the Payment Element has no total to take. Add a Product Card.",
+      nodeIds: paying.map((node) => node.id),
+    }
+
+    return [issue]
+  },
+}
+
+export const PRODUCT_WITHOUT_PAYMENT_RULE = "checkout.product-without-payment"
+
+export const productWithoutPayment: DocumentValidatorRegistration = {
+  rule: PRODUCT_WITHOUT_PAYMENT_RULE,
+  label: "Anything for sale can be paid for",
+  validate: (document) => {
+    const selling = nodesOf(document, new Set([PRODUCT]))
+
+    if (selling.length === 0) return []
+    if (nodesOf(document, new Set([PAYMENT])).length > 0) return []
+
+    /*
+     * A cart lives in the page that holds it and does not survive a
+     * navigation, so a Product Card is only ever useful on the page that
+     * takes the money. One anywhere else fills a basket nobody can empty.
+     */
+    const issue: ValidationIssue = {
+      rule: PRODUCT_WITHOUT_PAYMENT_RULE,
+      severity: "error",
+      message:
+        "This page puts something in a cart and offers no way to pay for it. Add a Payment Element.",
+      nodeIds: selling.map((node) => node.id),
+    }
+
+    return [issue]
+  },
+}
+
+export const DUPLICATE_PAYMENT_RULE = "checkout.duplicate-payment"
+
+export const duplicatePayment: DocumentValidatorRegistration = {
+  rule: DUPLICATE_PAYMENT_RULE,
+  label: "One Payment Element to a page",
+  validate: (document) => {
+    const paying = nodesOf(document, new Set([PAYMENT]))
+
+    if (paying.length < 2) return []
+
+    /*
+     * An error where two coupon fields are a warning, because the failure is
+     * not a control that quietly does nothing. Each element mounts its own
+     * card field and registers its own way to pay, and only one of those
+     * registrations survives — so a customer can fill in the field that is
+     * no longer connected to the button and watch it take their other card.
+     */
+    const issue: ValidationIssue = {
+      rule: DUPLICATE_PAYMENT_RULE,
+      severity: "error",
+      message: `There are ${String(paying.length)} Payment Elements on this page. A customer could type a card into the one that is not taking the payment.`,
+      nodeIds: paying.map((node) => node.id),
+    }
+
+    return [issue]
+  },
+}
+
+export const MISSING_CURRENCY_RULE = "checkout.missing-currency"
+
+export const missingCurrency: DocumentValidatorRegistration = {
+  rule: MISSING_CURRENCY_RULE,
+  label: "A page with prices on it says what they are in",
+  validate: (document) => {
+    const selling = nodesOf(document, new Set([PRODUCT]))
+
+    if (selling.length === 0) return []
+    if (typeof document.settings.currency === "string" && document.settings.currency !== "") {
+      return []
+    }
+
+    /*
+     * The currency is the page's and only the page's: a product node carries
+     * one for the editor to draw with, and reading that at pricing time
+     * would let a cart hold two currencies at once. So the pricing engine
+     * refuses a page that has not set one, and every quote on this page
+     * would fail — which is this rule's whole purpose, caught here rather
+     * than by a customer watching a total never arrive.
+     */
+    const issue: ValidationIssue = {
+      rule: MISSING_CURRENCY_RULE,
+      severity: "error",
+      message:
+        "This page has something for sale and no currency set, so no total can be worked out for it.",
+      nodeIds: selling.map((node) => node.id),
+    }
+
+    return [issue]
+  },
+}
+
 export const checkoutValidators: readonly DocumentValidatorRegistration[] = [
   cartWithoutProduct,
   totalWithoutProduct,
   duplicateCoupon,
+  paymentWithoutProduct,
+  productWithoutPayment,
+  duplicatePayment,
+  missingCurrency,
 ]

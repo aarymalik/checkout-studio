@@ -49,11 +49,20 @@ describe("the studio's registry", () => {
       "core-content.heading-order",
       "core-embed.embed-beside-payment",
       "core-forms.condition-cycle",
-      // Three page-level rules for a checkout: whether anything on the page is
-      // for sale, and whether a coupon field is the only one.
+      /*
+       * Seven page-level rules for a checkout. Three are about the cart —
+       * whether anything on the page is for sale, and whether a coupon field
+       * is the only one — and four are about taking money: a payment with
+       * nothing to sell, something for sale with no way to pay, two ways to
+       * pay, and prices in no currency.
+       */
       "checkout.cart-without-product",
       "checkout.total-without-product",
       "checkout.duplicate-coupon",
+      "checkout.payment-without-product",
+      "checkout.product-without-payment",
+      "checkout.duplicate-payment",
+      "checkout.missing-currency",
     ])
   })
 

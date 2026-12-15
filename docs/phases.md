@@ -837,6 +837,33 @@ page they left, which still shows a cart and a button, with a message saying
 their payment is complete. The right answer is an order and somewhere to
 send them, and both arrive with step 14.
 
+Step 12 adds four page rules, and all four are errors where the plugin's
+existing ones are mostly warnings. The line the others draw is "could a
+customer be misled or stuck"; each of these produces a page that looks like
+a shop and cannot take money, which stripe-integration.md calls worse than
+one that says it cannot. A merchant finds out at publish time or a customer
+finds out holding a card, and only one of those is recoverable.
+
+A Payment Element with nothing for sale is the mirror of
+cart-without-product. The provider never asks for a quote for an empty cart,
+so the total never arrives and the element waits for ever — a checkout that
+looks like it is still loading, permanently.
+
+Something for sale with no Payment Element is refused because a cart lives
+in the page that holds it and does not survive a navigation. A Product Card
+anywhere else fills a basket nobody can empty.
+
+Two Payment Elements are an error where two coupon fields are a warning, and
+the difference is what goes wrong. Duplicate coupons are a control that
+quietly does nothing. Duplicate Payment Elements each mount a card field and
+each register a way to pay, and only one registration survives — so somebody
+can type a card into the field that is not taking the payment.
+
+A page with prices and no currency was already refused, by `priceLines`,
+whose comment has said since the pricing engine was written that step 12
+exists to stop it happening. It happens at publish time now instead of to a
+customer watching a total that never arrives.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
