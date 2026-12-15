@@ -19,6 +19,13 @@ export type {
 export { createIntent } from "./services/stripe/intents/create"
 export type { CreateIntentInput, CreatedIntent } from "./services/stripe/intents/create"
 
+export { SIGNATURE_TOLERANCE_SECONDS, verifySignature } from "./services/stripe/webhooks/signature"
+export type {
+  SignatureCheck,
+  SignatureRefusal,
+  SignedDelivery,
+} from "./services/stripe/webhooks/signature"
+
 export { stripeCall } from "./services/stripe/client"
 export type { StripeCall, StripeOutcome } from "./services/stripe/client"
 export { exchangeCode, fetchAccount } from "./services/stripe/connect/exchange"
