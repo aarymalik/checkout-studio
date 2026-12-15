@@ -899,6 +899,27 @@ endpoint secret is being rolled, and every one is compared even after one has
 matched — a comparison that stopped early would tell a patient caller how
 much of a signature it had guessed.
 
+Reading the body into an event is the slice after it, because steps 4, 5 and
+6 of the pipeline all need fields and none of them can read a string.
+`webhooks/event.ts` lifts out the three the pipeline routes on — the id it
+deduplicates, the type it dispatches, the account it attributes — and carries
+the parsed payload through whole, because step 6 stores a record of what
+arrived and one missing the fields nobody thought to name is not a record.
+Each handler parses the resource it knows about, which is the only place the
+shape of a payment intent or an account is actually understood.
+
+A verified body is not a well-formed one. The signature proves Stripe wrote
+these bytes and says nothing about what is in them, and an API version moving
+under us produces signed bytes this pipeline cannot route. Refusing here is a
+better way to find that out than `event.id.slice` crashing inside a handler.
+
+Two fields are deliberately not read. `livemode`, because a test event and a
+live event are signed with different endpoint secrets and a production
+deployment holds only the live one — the modes are already separated by the
+thing that cannot be forged. And `created`, because the age of a delivery is
+the signature's timestamp, which the digest covers; `created` is not, and a
+record built on it would be keeping a time its sender could choose.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
