@@ -920,6 +920,31 @@ thing that cannot be forged. And `created`, because the age of a delivery is
 the signature's timestamp, which the digest covers; `created` is not, and a
 record built on it would be keeping a time its sender could choose.
 
+Steps 5 and 6 — "event.id seen before? → 200, no-op" and "persist the event
+BEFORE processing" — are one operation in `webhookEventRepository.record`
+rather than two, because separating them creates the bug they exist to
+prevent. A read that asks whether an id has been seen, followed by a write
+that records it, is two statements with a gap in the middle, and Stripe's
+retries overlap: two deliveries of one event can both read "not seen" before
+either writes, and both go on to make an order. The unique index on
+`stripeEventId` closes the gap, because the database decides once, under
+contention, and the second insert is told it lost.
+
+Only a uniqueness violation is swallowed. Every other failure is raised,
+because acknowledging an event we did not persist is how a payment is lost
+silently — Stripe stops retrying, nothing is stored, and no reconciliation
+run can tell that from an event that never came. A test drives a refusal
+Postgres spells as the same class of error under a different code, which is
+what a catch reading the class alone would mistake for a duplicate.
+
+The dedupe is permanent rather than a cache. The timestamp tolerance stops a
+delivery being replayed from outside; this stops one event being processed
+twice from inside, by a retry, a reconciliation run or a redeploy
+mid-handler, and those arrive days apart. The 24-hour Redis copy the spec
+puts in front of it is a saving on round trips rather than a second answer,
+and it belongs with the route: a cache that disagrees with this table has to
+lose, so the table must be able to answer alone.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And

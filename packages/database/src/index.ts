@@ -16,6 +16,9 @@ export {
 } from "./repositories/checkoutSession"
 export type { OpenCheckoutSession, StoredCheckoutSession } from "./repositories/checkoutSession"
 
+export { webhookEventRepository } from "./repositories/webhookEvent"
+export type { ReceivedWebhook, WebhookSource } from "./repositories/webhookEvent"
+
 export { stripeConnectionRepository } from "./repositories/stripeConnection"
 export type { ConnectionFacts, StoredStripeConnection } from "./repositories/stripeConnection"
 
