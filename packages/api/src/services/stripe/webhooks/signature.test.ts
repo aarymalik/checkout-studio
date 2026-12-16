@@ -14,8 +14,15 @@ import { SIGNATURE_TOLERANCE_SECONDS, verifySignature } from "./signature"
  * moved to make an old delivery look current.
  */
 
-const SECRET = "whsec_0123456789abcdef0123456789abcdef"
-const OTHER = "whsec_fedcba9876543210fedcba9876543210"
+/*
+ * Written without the `whsec_` prefix a real endpoint secret carries. Secret
+ * scanning matches the prefix followed by enough characters, and a fixture
+ * that trips it buries a real leak among alerts nobody can act on. Nothing
+ * here reads the prefix: the environment schema is what asserts the format,
+ * and this function only needs bytes long enough to be a key.
+ */
+const SECRET = "test-webhook-secret-0123456789abcdef"
+const OTHER = "test-webhook-secret-fedcba9876543210"
 
 const BODY = '{"id":"evt_1","type":"payment_intent.succeeded"}'
 
@@ -223,7 +230,7 @@ describe("verifySignature", () => {
         verifySignature({
           payload: BODY,
           header: header(BODY),
-          secret: "whsec_tooshort",
+          secret: "short-secret-x",
           now: NOW,
         }),
       ).toThrow(RangeError)
