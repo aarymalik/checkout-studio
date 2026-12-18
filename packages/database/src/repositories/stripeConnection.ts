@@ -127,6 +127,48 @@ export const stripeConnectionRepository = {
     })
   },
 
+  /**
+   * The projects a Stripe account is connected to.
+   *
+   * Step 4 of docs/stripe-integration.md § Verification Pipeline: an
+   * `event.account` that maps to nothing is acknowledged and ignored, since
+   * a non-2xx would make Stripe retry for three days an event for a merchant
+   * we will never recognize.
+   *
+   * ## An account does not name one project
+   *
+   * The spec says "a project" and `stripeAccountId` is indexed rather than
+   * unique, which is the schema being right: a merchant with three checkouts
+   * connects the same Stripe account to all three, and refusing that would
+   * make them open three Stripe accounts to sell three things. So this
+   * answers every project, and payment events route by the page and revision
+   * in the intent's metadata rather than by the account. What the account
+   * settles is only whether we know the merchant at all.
+   *
+   * ## A revoked connection still counts
+   *
+   * This asks who an account belongs to, not what it may do. A refund or a
+   * dispute on an order taken before a merchant disconnected arrives after
+   * the connection is revoked, and an endpoint that answered "unknown
+   * account" would drop it. `findForCheckout` next door asks the other
+   * question — may this project charge — and excludes revoked connections
+   * for exactly that reason.
+   *
+   * A deleted project is excluded, because there is nothing left to record
+   * anything against.
+   *
+   * Ordered by when each connected, so a log reads the same way twice.
+   */
+  async projectsForAccount(stripeAccountId: string): Promise<string[]> {
+    const rows = await prisma.stripeConnection.findMany({
+      where: { stripeAccountId, project: { deletedAt: null } },
+      select: { projectId: true },
+      orderBy: { connectedAt: "asc" },
+    })
+
+    return rows.map((row) => row.projectId)
+  },
+
   /** The project's connection, or null. Scoped to the owner. */
   async find(tenant: TenantContext): Promise<StoredStripeConnection | null> {
     const projectId = requireProject(tenant, "StripeConnection")

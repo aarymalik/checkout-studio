@@ -236,3 +236,82 @@ describe("the connection a checkout charges against", () => {
     ).toBe(false)
   })
 })
+
+describe("finding the projects an account belongs to", () => {
+  it("answers the project that connected it", async () => {
+    const tenant = await aProject()
+    await stripeConnectionRepository.connect(tenant, ACCOUNT, NOW)
+
+    expect(await stripeConnectionRepository.projectsForAccount("acct_1")).toEqual([
+      tenant.projectId,
+    ])
+  })
+
+  it("answers every project when one account serves several", async () => {
+    /*
+     * A merchant with three checkouts connects one Stripe account to all
+     * three. Refusing that would make them open three Stripe accounts to
+     * sell three things.
+     *
+     * The later connection is written first, so the answer can only be in
+     * the asked-for order if it was asked for. Rows come back in whatever
+     * order the database finds them otherwise, which is insertion order
+     * until a plan changes and then quietly is not.
+     */
+    const earlier = await aProject()
+    const later = await aProject()
+    await stripeConnectionRepository.connect(later, ACCOUNT, LATER)
+    await stripeConnectionRepository.connect(earlier, ACCOUNT, NOW)
+
+    expect(await stripeConnectionRepository.projectsForAccount("acct_1")).toEqual([
+      earlier.projectId,
+      later.projectId,
+    ])
+  })
+
+  it("answers nothing for an account nobody connected", async () => {
+    const tenant = await aProject()
+    await stripeConnectionRepository.connect(tenant, ACCOUNT, NOW)
+
+    expect(await stripeConnectionRepository.projectsForAccount("acct_stranger")).toEqual([])
+  })
+
+  it("still answers for a connection that was revoked", async () => {
+    /*
+     * This asks who an account belongs to, not what it may do. A refund or a
+     * dispute on an order taken before a merchant disconnected arrives after
+     * the connection is revoked, and an endpoint that called it an unknown
+     * account would drop it.
+     */
+    const tenant = await aProject()
+    await stripeConnectionRepository.connect(tenant, ACCOUNT, NOW)
+    await prisma.stripeConnection.update({
+      where: { projectId: tenant.projectId },
+      data: { status: "revoked" },
+    })
+
+    expect(await stripeConnectionRepository.projectsForAccount("acct_1")).toEqual([
+      tenant.projectId,
+    ])
+  })
+
+  it("leaves out a project in the trash", async () => {
+    // There is nothing left to record anything against.
+    const tenant = await aProject()
+    await stripeConnectionRepository.connect(tenant, ACCOUNT, NOW)
+    await projectRepository.softDelete(tenant, tenant.projectId)
+
+    expect(await stripeConnectionRepository.projectsForAccount("acct_1")).toEqual([])
+  })
+
+  it("keeps two accounts apart", async () => {
+    const first = await aProject()
+    const second = await aProject()
+    await stripeConnectionRepository.connect(first, ACCOUNT, NOW)
+    await stripeConnectionRepository.connect(second, { ...ACCOUNT, stripeAccountId: "acct_2" }, NOW)
+
+    expect(await stripeConnectionRepository.projectsForAccount("acct_2")).toEqual([
+      second.projectId,
+    ])
+  })
+})

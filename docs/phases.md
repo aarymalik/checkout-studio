@@ -945,6 +945,24 @@ puts in front of it is a saving on round trips rather than a second answer,
 and it belongs with the route: a cache that disagrees with this table has to
 lose, so the table must be able to answer alone.
 
+Step 4 asks whether we know the merchant an event happened to, and the spec
+writes it in the singular — "event.account must map to a project we know".
+The schema disagrees, rightly: `stripeAccountId` is indexed rather than
+unique, because a merchant with three checkouts connects one Stripe account
+to all three and refusing that would make them open three Stripe accounts to
+sell three things. So `projectsForAccount` answers every project, and what
+the account settles is only whether the merchant is known at all. Payment
+events route by the page and revision in the intent's metadata, which is
+where the spec puts them anyway.
+
+A revoked connection still answers, where `findForCheckout` beside it
+excludes one. They ask different questions: who an account belongs to, and
+what a project may charge. A refund or a dispute on an order taken before a
+merchant disconnected arrives after the connection is revoked, and an
+endpoint that called that an unknown account would acknowledge the money
+going back and do nothing about it. A deleted project is excluded, because
+there is nothing left to record against.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
