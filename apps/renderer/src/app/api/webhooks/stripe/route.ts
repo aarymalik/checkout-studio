@@ -1,0 +1,137 @@
+import { readEvent, verifySignature } from "@checkout-studio/api"
+import { stripeConnectionRepository, webhookEventRepository } from "@checkout-studio/database"
+import { logger } from "@checkout-studio/observability"
+
+import { getEnv } from "../../../../env"
+
+/**
+ * Where Stripe tells us what actually happened.
+ *
+ * docs/stripe-integration.md § Verification Pipeline, in its order, because
+ * the order is the design:
+ *
+ * ```
+ * read the raw body        the signature is over exact bytes
+ * verify the signature     400, and a security log, if it fails
+ * check the age            inside the signature check, 5 minutes
+ * verify the account       unknown merchant → 200, ignored
+ * deduplicate and persist  one insert, because they are the same thing
+ * acknowledge              before any processing
+ * ```
+ *
+ * ## Acknowledging is the last thing, and processing is not here at all
+ *
+ * "Stripe expects a response within seconds. Doing the work before
+ * acknowledging causes Stripe to retry a request that is already
+ * succeeding, producing duplicate processing under load — exactly when you
+ * least want it." So this route's whole job is to decide whether an event is
+ * real, write it down, and say 200. The row it leaves is `received`, and
+ * dispatching it is a separate step with its own retries.
+ *
+ * That is also why nothing here is rate limited. A 429 to Stripe is a
+ * retry, and a queue of real payments behind it.
+ *
+ * ## What each refusal means by its status
+ *
+ * 400 says "do not send this again, but we noticed". 200 says "we are done
+ * with this". The difference matters because a non-2xx makes Stripe retry
+ * for three days, and the question is always whether a retry could ever
+ * succeed.
+ *
+ * An unknown account never becomes known, so it is acknowledged. A body we
+ * could not parse might become parseable the moment somebody deploys a fix
+ * for whatever changed under us, so it is refused, loudly — and acknowledging
+ * it would be a lie anyway, because nothing was written down.
+ */
+export const dynamic = "force-dynamic"
+
+/** The endpoint Stripe sends Connect events to. Billing has its own, in Phase 25. */
+const SOURCE = "connect" as const
+
+/** Stripe reads none of these. They are for whoever is reading the logs. */
+const SIGNATURE_REFUSALS = {
+  malformed: "The stripe-signature header could not be read.",
+  stale: "This delivery is older than we accept.",
+  mismatch: "This delivery was not signed by Stripe.",
+} as const
+
+export async function POST(request: Request): Promise<Response> {
+  /*
+   * Text, and before anything else touches it. The digest covers the exact
+   * bytes, so a body that has been parsed and re-serialized can never
+   * verify — which is the one mistake that makes this endpoint look broken
+   * while every other part of it is right.
+   */
+  const body = await request.text()
+  const now = new Date()
+
+  const signature = verifySignature({
+    payload: body,
+    header: request.headers.get("stripe-signature") ?? "",
+    secret: getEnv().STRIPE_WEBHOOK_SECRET,
+    now,
+  })
+
+  if (!signature.ok) {
+    /*
+     * A mismatch is the one that matters: a well-formed delivery signed by
+     * something that is not Stripe is somebody trying it on, and
+     * docs/security.md puts webhook signature forgery among the threats
+     * this phase answers. Malformed is usually a scanner, and stale is
+     * usually a clock.
+     */
+    logger[signature.reason === "mismatch" ? "error" : "warn"]("webhook.signature_invalid", {
+      reason: signature.reason,
+      source: SOURCE,
+    })
+
+    return Response.json({ error: SIGNATURE_REFUSALS[signature.reason] }, { status: 400 })
+  }
+
+  const read = readEvent(body)
+
+  if (!read.ok) {
+    logger.error("webhook.unreadable", { reason: read.reason, source: SOURCE })
+
+    return Response.json({ error: "This delivery is not an event we can read." }, { status: 400 })
+  }
+
+  const event = read.event
+  const detail = { stripeEventId: event.id, type: event.type, source: SOURCE }
+
+  /*
+   * An event with no account is one about the platform itself, which this
+   * endpoint is not for, and an account nobody has connected is a merchant
+   * we will never recognize. Both are acknowledged: a non-2xx would make
+   * Stripe retry each of them for three days to reach the same answer.
+   */
+  const projects =
+    event.account === null ? [] : await stripeConnectionRepository.projectsForAccount(event.account)
+
+  if (projects.length === 0) {
+    logger.warn("webhook.account_unknown", { ...detail, account: event.account })
+
+    return Response.json({ ignored: "account" })
+  }
+
+  const fresh = await webhookEventRepository.record({
+    stripeEventId: event.id,
+    source: SOURCE,
+    stripeAccountId: event.account,
+    type: event.type,
+    payload: event.payload,
+    receivedAt: now,
+  })
+
+  if (!fresh) {
+    // An ordinary Stripe retry of something we already have. Saying 200
+    // without doing anything is the whole of the correct response.
+    logger.info("webhook.duplicate", detail)
+
+    return Response.json({ ignored: "duplicate" })
+  }
+
+  logger.info("webhook.received", { ...detail, projects: projects.length })
+
+  return Response.json({ received: true })
+}
