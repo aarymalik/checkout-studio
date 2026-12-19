@@ -1130,6 +1130,30 @@ than for everything it carries: an order is built from none of the
 signature, the expiry or the notices, and refusing a payment because one of
 those changed shape would be refusing over a field nothing reads.
 
+`orderRepository.record` is the transaction § Order Creation describes, and
+the constraint on `stripePaymentIntentId` is the idempotency rather than a
+check in front of it. Two deliveries of one `payment_intent.succeeded`
+arriving together both find no order and both insert; one loses, and losing
+is the correct outcome, because the answer to "has this payment been
+recorded" is yes, by the other one. So a duplicate comes back as the order
+that already exists with `created: false`, and a caller that sends a
+confirmation on `true` sends exactly one however many times Stripe
+delivers.
+
+Only a uniqueness violation is read that way. A write that failed for any
+other reason is raised, since answering with an unrelated order would report
+a broken write as a success — which a test now drives directly, by failing a
+write for a payment that does already have an order.
+
+The session is closed inside the same transaction, because doing it
+afterwards would leave a window where an order exists and the cart that
+made it is still open. The coupon is spent inside it too, and only a hold
+this session is still holding: a released redemption, or one belonging to
+somebody else's session, is not this order's to spend. `ip` and `userAgent`
+are copied from the session rather than asked for again, because they were
+recorded when the customer was actually there and database.md keeps them
+with the financial record for exactly that reason.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And

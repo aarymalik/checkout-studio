@@ -23,6 +23,9 @@ export type {
 export { webhookEventRepository } from "./repositories/webhookEvent"
 export type { ReceivedWebhook, WebhookSource } from "./repositories/webhookEvent"
 
+export { orderRepository } from "./repositories/order"
+export type { NewOrder, NewOrderItem, RecordedOrder } from "./repositories/order"
+
 export { stripeConnectionRepository } from "./repositories/stripeConnection"
 export type { ConnectionFacts, StoredStripeConnection } from "./repositories/stripeConnection"
 
