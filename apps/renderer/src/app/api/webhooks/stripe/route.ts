@@ -1,4 +1,7 @@
-import { readEvent, verifySignature } from "@checkout-studio/api"
+import { after } from "next/server"
+
+import { dispatch, handleAccountUpdated, readEvent, verifySignature } from "@checkout-studio/api"
+import type { StripeEvent, WebhookHandlers } from "@checkout-studio/api"
 import { stripeConnectionRepository, webhookEventRepository } from "@checkout-studio/database"
 import { logger } from "@checkout-studio/observability"
 
@@ -19,14 +22,18 @@ import { getEnv } from "../../../../env"
  * acknowledge              before any processing
  * ```
  *
- * ## Acknowledging is the last thing, and processing is not here at all
+ * ## Acknowledging comes before the work, and `after` is how
  *
  * "Stripe expects a response within seconds. Doing the work before
  * acknowledging causes Stripe to retry a request that is already
  * succeeding, producing duplicate processing under load — exactly when you
- * least want it." So this route's whole job is to decide whether an event is
- * real, write it down, and say 200. The row it leaves is `received`, and
- * dispatching it is a separate step with its own retries.
+ * least want it." So the handler runs in `after`, which Next runs once the
+ * response has gone, and the 200 does not wait for it.
+ *
+ * What the handler does is not this route's business beyond logging it. A
+ * handler that throws leaves the reason on the row for a retry to find; a
+ * type nothing handles leaves the row alone, because `received` is what is
+ * actually true of it.
  *
  * That is also why nothing here is rate limited. A 429 to Stripe is a
  * retry, and a queue of real payments behind it.
@@ -133,5 +140,40 @@ export async function POST(request: Request): Promise<Response> {
 
   logger.info("webhook.received", { ...detail, projects: projects.length })
 
+  after(async () => {
+    await process(event, detail)
+  })
+
   return Response.json({ received: true })
+}
+
+/** What we know how to do, bound to the key and the clock they need. */
+function handlersFor(now: Date): WebhookHandlers {
+  return {
+    "account.updated": (event) =>
+      handleAccountUpdated(event, { secretKey: getEnv().STRIPE_SECRET_KEY, now }),
+  }
+}
+
+/**
+ * Runs after the response, so nothing here can affect what Stripe was told.
+ *
+ * Which is exactly why it catches everything. An exception thrown out of an
+ * `after` callback goes wherever the platform puts those, and a payment that
+ * failed to process deserves a line in our own logs rather than somebody
+ * else's.
+ */
+async function process(event: StripeEvent, detail: Record<string, unknown>): Promise<void> {
+  const now = new Date()
+
+  try {
+    const outcome = await dispatch(event, handlersFor(now), now)
+
+    logger[outcome === "failed" ? "error" : "info"]("webhook.dispatched", { ...detail, outcome })
+  } catch (error) {
+    logger.error("webhook.dispatch_failed", {
+      ...detail,
+      message: error instanceof Error ? error.message : String(error),
+    })
+  }
 }

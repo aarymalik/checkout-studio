@@ -1032,6 +1032,32 @@ connection for that Stripe will not describe is worth somebody looking at,
 and a merchant who deauthorized us is a different event with its own handler
 rather than something to infer from a 404.
 
+`dispatch` is step 8, and the route runs it inside Next's `after`, which is
+what makes "acknowledge, then process" literal rather than aspirational: the
+200 is built and sent, and the handler runs after it. A test asserts the
+dispatcher has not been called by the time the response exists.
+
+The handler map is built by the application, because handlers need the
+platform key and a clock and `packages/api` has neither. It also puts the
+list of what we actually handle in one readable place rather than spread
+across a switch, and it is what the route's `after` callback hands over.
+
+An unhandled type is left alone rather than marked processed. Stripe sends
+more kinds of event than we subscribe to, and writing `processed` on one
+nothing handled would be a lie that two later things believe — the retry
+queue, which would stop looking at it, and the reconciliation job, which
+counts what we think we have dealt with. At `received` the row says what is
+true, and the handler map stays the one place that decides what that means.
+Lookups use `Object.hasOwn`, because the type comes from outside and an
+event of type `constructor` would otherwise find a handler that is not one.
+
+A handler that throws fails the row rather than the request, there being no
+request left to fail. The reason is kept as words, because by the time
+anybody reads it the stack is meaningless. The route catches everything
+around the dispatch for the same reason the work is deferred at all: nothing
+there can change what Stripe was told, so a failure that escaped would land
+in the platform's logs instead of ours.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
