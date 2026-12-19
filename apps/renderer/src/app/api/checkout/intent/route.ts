@@ -25,6 +25,7 @@ import { selectionsIn } from "../selections"
  * recompute the quote         is it ours, alive, and still true
  * hold the coupon             after recomputing, before charging
  * create the intent           on the merchant's account, for the quote's total
+ * record what was quoted      the only copy a webhook will ever find
  * ```
  *
  * ## Where the coupon hold sits, and why exactly there
@@ -204,6 +205,15 @@ export async function POST(request: Request): Promise<Response> {
 
     return refuse("stripe")
   }
+
+  /*
+   * Written after the intent exists, because it is the intent's id that
+   * makes the record findable. The webhook that says this payment succeeded
+   * arrives with Stripe's figures and none of ours; the quote frozen here is
+   * what its amount is checked against and what the order's lines are built
+   * from.
+   */
+  await checkoutSessionRepository.recordIntent(session.id, intent.value.id, checked.quote)
 
   return Response.json({ clientSecret: intent.value.clientSecret })
 }

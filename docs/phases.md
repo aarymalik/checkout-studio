@@ -1091,6 +1091,27 @@ taken". Metadata keeps only its string pairs, since that is all Stripe's
 metadata can hold and a number where a page id belongs would be compared
 against one.
 
+Step 14 then hit something missing. § Order Creation builds an order and
+its lines from "the expected total", and nothing held one: `CheckoutSession`
+kept `latestQuoteId` and no quote, and a quote is signed and handed to the
+browser rather than stored. A webhook arriving minutes or days later carries
+Stripe's figures and none of ours, so there was nothing to check an amount
+against and nothing to build `OrderItem` rows from.
+
+So a session now keeps the quote its intent was created for, written at the
+moment Stripe is told what to charge. Frozen rather than re-derived:
+re-pricing at webhook time would quote today's catalogue against yesterday's
+cart, and a merchant who changed a price between the payment and the
+delivery would see the order disagree with the receipt their customer is
+holding. `stripePaymentIntentId` became unique at the same time, because it
+is how the webhook finds the session and two sessions claiming one intent
+would be two orders for one payment — which the `Order` constraint would
+refuse far too late to say anything useful about why.
+
+`findByIntent` is not filtered by status or expiry. A payment that succeeded
+is a fact about money, and a session that has since expired or completed
+still has to be able to explain one.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And

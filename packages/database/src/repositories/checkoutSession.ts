@@ -58,6 +58,15 @@ export interface StoredCheckoutSession {
   expiresAt: Date
 }
 
+/** A session with the payment it is being paid by, and the price it was given. */
+export interface PayingCheckoutSession {
+  id: string
+  pageId: string
+  revisionId: string
+  /** The quote the intent was created for, exactly as it was signed. */
+  quote: unknown
+}
+
 const COLUMNS = {
   id: true,
   pageId: true,
@@ -106,6 +115,42 @@ export const checkoutSessionRepository = {
         expiresAt: { gte: at.now },
       },
       select: COLUMNS,
+    })
+  },
+
+  /**
+   * Records the payment a session is being paid by, and what it was quoted.
+   *
+   * Written when the intent is created, which is the moment Stripe is told
+   * what to charge. The webhook that says the payment succeeded arrives
+   * minutes or days later and carries no prices of ours — this is the only
+   * record of what the customer agreed to, and the only thing an order's
+   * lines can be built from.
+   *
+   * The quote is frozen rather than re-derived. Re-pricing at webhook time
+   * would quote today's catalogue against yesterday's cart, and a merchant
+   * who changed a price between the payment and the delivery would see the
+   * order disagree with the receipt their customer is holding.
+   */
+  async recordIntent(id: string, intentId: string, quote: unknown): Promise<void> {
+    await prisma.checkoutSession.update({
+      where: { id },
+      data: { stripePaymentIntentId: intentId, quote: quote as object },
+    })
+  },
+
+  /**
+   * The session a payment belongs to, or null.
+   *
+   * How a webhook gets from an intent to the cart it was for. Not scoped to
+   * a tenant and not filtered by status or expiry: a payment that succeeded
+   * is a fact about money, and a session that has since expired or been
+   * completed still has to be able to explain it.
+   */
+  async findByIntent(intentId: string): Promise<PayingCheckoutSession | null> {
+    return prisma.checkoutSession.findUnique({
+      where: { stripePaymentIntentId: intentId },
+      select: { id: true, pageId: true, revisionId: true, quote: true },
     })
   },
 

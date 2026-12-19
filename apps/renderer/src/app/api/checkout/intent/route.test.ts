@@ -18,6 +18,7 @@ const {
   rateLimit,
   resolveRevisionToPrice,
   findSession,
+  recordIntent,
   findConnection,
   findForQuote,
   hold,
@@ -30,6 +31,7 @@ const {
   rateLimit: vi.fn(),
   resolveRevisionToPrice: vi.fn(),
   findSession: vi.fn(),
+  recordIntent: vi.fn(),
   findConnection: vi.fn(),
   findForQuote: vi.fn(),
   hold: vi.fn(),
@@ -47,7 +49,7 @@ vi.mock("@checkout-studio/cache", async (importOriginal) => {
 })
 
 vi.mock("@checkout-studio/database", () => ({
-  checkoutSessionRepository: { find: findSession },
+  checkoutSessionRepository: { find: findSession, recordIntent },
   couponRepository: { findForQuote, hold },
   stripeConnectionRepository: { findForCheckout: findConnection },
 }))
@@ -110,6 +112,7 @@ beforeEach(() => {
   findForQuote.mockResolvedValue(null)
   hold.mockResolvedValue({ id: "red_1", heldUntil: new Date() })
   recomputeQuote.mockReturnValue({ ok: true, quote: QUOTE })
+  recordIntent.mockResolvedValue(undefined)
   createIntent.mockResolvedValue({
     ok: true,
     value: { id: "pi_1", clientSecret: "pi_1_secret", status: "requires_payment_method" },
@@ -117,6 +120,26 @@ beforeEach(() => {
 })
 
 describe("a payment that can start", () => {
+  it("records the intent against the session, with the price it was quoted", async () => {
+    /*
+     * The only copy a webhook will ever find. It arrives with Stripe's
+     * figures and none of ours, so this is what its amount is checked
+     * against and what the order's lines are built from.
+     */
+    await POST(ask(BODY))
+
+    expect(recordIntent).toHaveBeenCalledWith("cs_1", "pi_1", QUOTE)
+  })
+
+  it("records the quote that was recomputed, not the one presented", async () => {
+    const priced = { ...QUOTE, total: 9_000 }
+    recomputeQuote.mockReturnValue({ ok: true, quote: priced })
+
+    await POST(ask(BODY))
+
+    expect(recordIntent).toHaveBeenCalledWith("cs_1", "pi_1", priced)
+  })
+
   it("answers with the client secret and nothing else", async () => {
     const response = await POST(ask(BODY))
 

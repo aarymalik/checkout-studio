@@ -14,7 +14,11 @@ export {
   CHECKOUT_SESSION_LIFETIME_MS,
   checkoutSessionRepository,
 } from "./repositories/checkoutSession"
-export type { OpenCheckoutSession, StoredCheckoutSession } from "./repositories/checkoutSession"
+export type {
+  OpenCheckoutSession,
+  PayingCheckoutSession,
+  StoredCheckoutSession,
+} from "./repositories/checkoutSession"
 
 export { webhookEventRepository } from "./repositories/webhookEvent"
 export type { ReceivedWebhook, WebhookSource } from "./repositories/webhookEvent"

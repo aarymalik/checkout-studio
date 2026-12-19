@@ -546,7 +546,12 @@ model CheckoutSession {
   status CheckoutSessionStatus @default(open)
 
   latestQuoteId          String?
-  stripePaymentIntentId  String?
+  /// The quote the payment intent was created for, frozen at that moment.
+  /// A webhook arriving days later is the only thing that knows a payment
+  /// succeeded, and without this there is nothing to check its amount
+  /// against or to build the order's lines from.
+  quote                  Json?
+  stripePaymentIntentId  String?  @unique
 
   ip        String?
   userAgent String?
