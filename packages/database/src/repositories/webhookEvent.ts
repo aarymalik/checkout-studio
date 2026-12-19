@@ -55,6 +55,15 @@ export interface ReceivedWebhook {
   receivedAt: Date
 }
 
+/**
+ * How much of a failure is kept.
+ *
+ * `lastError` is a note for whoever is reading the row, not data anything
+ * branches on. A handler that threw with a stack attached would otherwise
+ * write kilobytes into a table that is never pruned.
+ */
+const REASON_LIMIT = 500
+
 export const webhookEventRepository = {
   /**
    * Writes a delivery down, unless it is one we already have.
@@ -91,5 +100,52 @@ export const webhookEventRepository = {
 
       throw error
     }
+  },
+
+  /**
+   * Records that an event was processed.
+   *
+   * `attempts` counts attempts, and a success is one of them, so the first
+   * time through leaves a 1. `lastError` is cleared, because a row that
+   * succeeded on its second try describing the failure of its first reads
+   * as though it is still broken.
+   *
+   * Throws if the row is gone. An event we just processed and can no longer
+   * find is not something to carry on from quietly.
+   */
+  async markProcessed(stripeEventId: string, now: Date): Promise<void> {
+    await prisma.webhookEvent.update({
+      where: { stripeEventId },
+      data: {
+        status: "processed",
+        processedAt: now,
+        lastError: null,
+        attempts: { increment: 1 },
+      },
+    })
+  },
+
+  /**
+   * Records that processing failed, and why.
+   *
+   * `processedAt` stays null. It says when this event was dealt with, and a
+   * failure has not dealt with it — the retry that eventually succeeds is
+   * what sets it.
+   *
+   * Nothing here increments on a crash, deliberately. A process that dies
+   * mid-handler leaves the row `received` with its attempts unchanged, which
+   * a retry reads as "never processed" and tries again. That is the right
+   * answer: what makes a second attempt safe is idempotent order creation,
+   * not a counter written before the work.
+   */
+  async markFailed(stripeEventId: string, reason: string): Promise<void> {
+    await prisma.webhookEvent.update({
+      where: { stripeEventId },
+      data: {
+        status: "failed",
+        lastError: reason.slice(0, REASON_LIMIT),
+        attempts: { increment: 1 },
+      },
+    })
   },
 }
