@@ -182,3 +182,92 @@ describe("a failure that is not a duplicate", () => {
     expect(await prisma.webhookEvent.count()).toBe(0)
   })
 })
+
+describe("recording what processing did", () => {
+  const PROCESSED = new Date("2026-06-15T12:00:03.000Z")
+
+  it("marks an event processed, and counts the attempt", async () => {
+    await webhookEventRepository.record(delivery())
+
+    await webhookEventRepository.markProcessed("evt_1", PROCESSED)
+
+    const row = await prisma.webhookEvent.findUnique({ where: { stripeEventId: "evt_1" } })
+
+    expect(row).toMatchObject({
+      status: "processed",
+      processedAt: PROCESSED,
+      attempts: 1,
+      lastError: null,
+    })
+  })
+
+  it("marks a failure with its reason, and deals with nothing", async () => {
+    // `processedAt` says when this event was dealt with. A failure has not
+    // dealt with it; the retry that eventually succeeds is what sets it.
+    await webhookEventRepository.record(delivery())
+
+    await webhookEventRepository.markFailed("evt_1", "the order could not be created")
+
+    const row = await prisma.webhookEvent.findUnique({ where: { stripeEventId: "evt_1" } })
+
+    expect(row).toMatchObject({
+      status: "failed",
+      processedAt: null,
+      attempts: 1,
+      lastError: "the order could not be created",
+    })
+  })
+
+  it("counts every attempt", async () => {
+    await webhookEventRepository.record(delivery())
+
+    await webhookEventRepository.markFailed("evt_1", "first")
+    await webhookEventRepository.markFailed("evt_1", "second")
+    await webhookEventRepository.markProcessed("evt_1", PROCESSED)
+
+    const row = await prisma.webhookEvent.findUnique({ where: { stripeEventId: "evt_1" } })
+
+    expect(row?.attempts).toBe(3)
+  })
+
+  it("forgets the failure a retry recovered from", async () => {
+    // A row that succeeded on its second try while still describing the
+    // failure of its first reads as though it is broken.
+    await webhookEventRepository.record(delivery())
+    await webhookEventRepository.markFailed("evt_1", "stripe was unreachable")
+
+    await webhookEventRepository.markProcessed("evt_1", PROCESSED)
+
+    const row = await prisma.webhookEvent.findUnique({ where: { stripeEventId: "evt_1" } })
+
+    expect(row?.lastError).toBeNull()
+  })
+
+  it("keeps a note of a failure rather than a transcript of it", async () => {
+    await webhookEventRepository.record(delivery())
+
+    await webhookEventRepository.markFailed("evt_1", "x".repeat(2000))
+
+    const row = await prisma.webhookEvent.findUnique({ where: { stripeEventId: "evt_1" } })
+
+    expect(row?.lastError).toHaveLength(500)
+  })
+
+  it("refuses to mark an event nobody recorded", async () => {
+    // An event we just processed and can no longer find is not something to
+    // carry on from quietly.
+    await expect(webhookEventRepository.markProcessed("evt_missing", PROCESSED)).rejects.toThrow()
+    await expect(webhookEventRepository.markFailed("evt_missing", "why")).rejects.toThrow()
+  })
+
+  it("leaves every other event alone", async () => {
+    await webhookEventRepository.record(delivery())
+    await webhookEventRepository.record(delivery({ stripeEventId: "evt_2" }))
+
+    await webhookEventRepository.markProcessed("evt_1", PROCESSED)
+
+    const other = await prisma.webhookEvent.findUnique({ where: { stripeEventId: "evt_2" } })
+
+    expect(other).toMatchObject({ status: "received", attempts: 0, processedAt: null })
+  })
+})

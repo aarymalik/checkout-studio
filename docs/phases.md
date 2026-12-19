@@ -986,6 +986,25 @@ reasoning refuses a record that could not be written: Stripe stops retrying
 once it has a 200, and acknowledging an event we failed to persist is how a
 payment is lost with nothing left to say it happened.
 
+What processing did is recorded by `markProcessed` and `markFailed`, which
+are the other half of the `WebhookEvent` row and the whole of what makes
+step 8's retries possible. `attempts` counts attempts, a success among them,
+so a first-time success leaves a 1. A success clears `lastError`, because a
+row that succeeded on its second try while still describing the failure of
+its first reads as though it is broken. A failure leaves `processedAt` null:
+it says when the event was dealt with, and a failure has not dealt with it.
+
+Neither increments on a crash, deliberately. A process that dies mid-handler
+leaves the row `received` with its attempts unchanged, which a retry reads as
+"never processed" and tries again. That is the right answer, because what
+makes a second attempt safe is idempotent order creation rather than a
+counter written before the work — and a counter written first would be a
+claim this has no worker to honour yet.
+
+`lastError` is capped. It is a note for whoever reads the row rather than
+data anything branches on, and a handler that threw with a stack attached
+would otherwise write kilobytes into a table nothing prunes.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
