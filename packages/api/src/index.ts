@@ -18,6 +18,13 @@ export type {
 
 export { createIntent } from "./services/stripe/intents/create"
 export { retrieveIntent } from "./services/stripe/intents/retrieve"
+export { verifyPayment } from "./services/stripe/orders/verify"
+export type {
+  ExpectedPayment,
+  PaymentCheck,
+  PaymentMismatch,
+  PricedCart,
+} from "./services/stripe/orders/verify"
 export type { RetrievedIntent } from "./services/stripe/intents/retrieve"
 export type { CreateIntentInput, CreatedIntent } from "./services/stripe/intents/create"
 

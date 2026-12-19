@@ -1112,6 +1112,24 @@ refuse far too late to say anything useful about why.
 is a fact about money, and a session that has since expired or completed
 still has to be able to explain one.
 
+`orders/verify.ts` is the four checks § Order Creation asks for, in one
+place and before anything is written. Both sides of every comparison are
+ours — Stripe's record of what was taken, and the quote frozen on the
+session when the intent was created — so each of them is a way those two
+can stop agreeing, and none of them is recoverable by trying again.
+
+Who the payment is for is checked before what it cost. Comparing an amount
+across two different carts answers a question nobody asked: if a payment
+belongs to another page, that it also happens to be for the same money is
+not reassuring.
+
+An unreadable quote is its own refusal rather than an amount that did not
+match, because a total that is text is not a number that disagrees with
+another number. And the quote is parsed for what an order freezes rather
+than for everything it carries: an order is built from none of the
+signature, the expiry or the notices, and refusing a payment because one of
+those changed shape would be refusing over a field nothing reads.
+
 `orderRepository.record` is the transaction § Order Creation describes, and
 the constraint on `stripePaymentIntentId` is the idempotency rather than a
 check in front of it. Two deliveries of one `payment_intent.succeeded`
