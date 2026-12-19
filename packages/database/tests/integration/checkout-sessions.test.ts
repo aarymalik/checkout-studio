@@ -263,3 +263,84 @@ describe("recording the quote it was last given", () => {
     expect(found?.latestQuoteId).toBe("qt_2")
   })
 })
+
+describe("the payment a session is being paid by", () => {
+  const QUOTE = {
+    quoteId: "qt_1",
+    signature: "sig",
+    currency: "GBP",
+    total: 10_000,
+    lineItems: [{ nodeId: "node_1", label: "A thing", quantity: 1, unitAmount: 10_000 }],
+  }
+
+  it("is recorded with the price that was quoted", async () => {
+    const { pageId, revisionId } = await aRevision()
+    const session = await checkoutSessionRepository.open({ pageId, revisionId, now: NOW })
+
+    await checkoutSessionRepository.recordIntent(session.id, "pi_1", QUOTE)
+
+    expect(await checkoutSessionRepository.findByIntent("pi_1")).toStrictEqual({
+      id: session.id,
+      pageId,
+      revisionId,
+      quote: QUOTE,
+    })
+  })
+
+  it("is not found by an intent nobody paid with", async () => {
+    expect(await checkoutSessionRepository.findByIntent("pi_nothing")).toBeNull()
+  })
+
+  it("is found after the session has expired", async () => {
+    /*
+     * A payment that succeeded is a fact about money. A session that has
+     * since expired still has to be able to explain one, or a webhook
+     * arriving after a day would have nothing to build an order from.
+     */
+    const { pageId, revisionId } = await aRevision()
+    const session = await checkoutSessionRepository.open({
+      pageId,
+      revisionId,
+      now: new Date(NOW.getTime() - CHECKOUT_SESSION_LIFETIME_MS * 2),
+    })
+
+    await checkoutSessionRepository.recordIntent(session.id, "pi_1", QUOTE)
+
+    expect(await checkoutSessionRepository.findByIntent("pi_1")).not.toBeNull()
+  })
+
+  it("is found after the session has been completed", async () => {
+    const { pageId, revisionId } = await aRevision()
+    const session = await checkoutSessionRepository.open({ pageId, revisionId, now: NOW })
+    await checkoutSessionRepository.recordIntent(session.id, "pi_1", QUOTE)
+    await prisma.checkoutSession.update({
+      where: { id: session.id },
+      data: { status: "completed" },
+    })
+
+    expect(await checkoutSessionRepository.findByIntent("pi_1")).not.toBeNull()
+  })
+
+  it("belongs to one session only", async () => {
+    // Two sessions claiming one intent would be two orders for one payment,
+    // which the Order constraint would refuse far too late to say anything
+    // useful about why.
+    const first = await aRevision()
+    const second = await aRevision()
+    const one = await checkoutSessionRepository.open({ ...first, now: NOW })
+    const two = await checkoutSessionRepository.open({ ...second, now: NOW })
+
+    await checkoutSessionRepository.recordIntent(one.id, "pi_1", QUOTE)
+
+    await expect(checkoutSessionRepository.recordIntent(two.id, "pi_1", QUOTE)).rejects.toThrow()
+  })
+
+  it("has no quote until a payment is started", async () => {
+    const { pageId, revisionId } = await aRevision()
+    await checkoutSessionRepository.open({ pageId, revisionId, now: NOW })
+
+    const row = await prisma.checkoutSession.findFirst({ where: { pageId } })
+
+    expect(row?.quote).toBeNull()
+  })
+})
