@@ -208,9 +208,16 @@ export const couponRepository = {
     const trimmed = code.trim()
     if (trimmed === "") return null
 
+    /*
+     * The id breaks the tie, and it has to. `createdAt` is filled by Prisma
+     * from the system clock in milliseconds, so two coupons added in the
+     * same millisecond carry the same one — and an order with nothing left
+     * to compare returns whichever row Postgres reaches first, which is not
+     * the same row every time. That is the whole of the guarantee below.
+     */
     const coupon = await prisma.coupon.findFirst({
       where: { projectId, code: { equals: trimmed, mode: "insensitive" } },
-      orderBy: { createdAt: "asc" },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       select: COLUMNS,
     })
 
