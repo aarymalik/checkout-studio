@@ -963,6 +963,29 @@ endpoint that called that an unknown account would acknowledge the money
 going back and do nothing about it. A deleted project is excluded, because
 there is nothing left to record against.
 
+`POST /api/webhooks/stripe` on the renderer is where the four pieces run in
+the spec's order, and where the phase's second route a stranger can reach
+lives. It reads the raw body, verifies, reads the event, finds the merchant,
+records, and acknowledges — and does no processing at all. The row it leaves
+is `received`, and dispatching it is a separate step with its own retries,
+because "doing the work before acknowledging causes Stripe to retry a
+request that is already succeeding, producing duplicate processing under
+load".
+
+Nothing here is rate limited, which stripe-integration.md's own table says:
+`/webhooks/stripe` is unlimited, signature-gated. A 429 to Stripe is a retry,
+and a queue of real payments behind it.
+
+The statuses say whether a retry could ever help. An unknown account never
+becomes known, so it is acknowledged; so is a duplicate, and so is an event
+about the platform itself, which this endpoint is not for. A body Stripe
+signed that we could not parse is refused, because it may well parse the
+moment somebody deploys a fix for whatever changed under us — and
+acknowledging it would be a lie, since nothing was written down. The same
+reasoning refuses a record that could not be written: Stripe stops retrying
+once it has a 200, and acknowledging an event we failed to persist is how a
+payment is lost with nothing left to say it happened.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
