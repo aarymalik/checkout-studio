@@ -108,6 +108,16 @@ describe("asking what the account can do", () => {
     expect(sent().url).toBe("https://api.stripe.com/v1/accounts/acct_1")
   })
 
+  it("asks without changing anything", async () => {
+    // Retrieving an account over POST is an update with no fields, which
+    // Stripe answers and which is still a write.
+    answers({ charges_enabled: true })
+
+    await fetchAccount("acct_1", KEY)
+
+    expect(sent().init.method).toBe("GET")
+  })
+
   it("escapes an account id rather than pasting it into a path", async () => {
     answers({ charges_enabled: true })
 

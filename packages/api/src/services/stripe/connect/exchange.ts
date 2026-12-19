@@ -125,6 +125,7 @@ export async function fetchAccount(
 ): Promise<StripeOutcome<ConnectedAccount>> {
   const result = await stripeCall<AccountResponse>("stripe.connect.account", {
     url: `${ACCOUNT_URL}/${encodeURIComponent(accountId)}`,
+    method: "GET",
     secretKey,
   })
 

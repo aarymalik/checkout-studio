@@ -56,6 +56,64 @@ describe("making a call", () => {
     )
   })
 
+  it("writes by default, because most of what we ask Stripe to do is a change", async () => {
+    answers({ id: "acct_1" })
+
+    await stripeCall("op", CALL)
+
+    expect(sent().method).toBe("POST")
+  })
+
+  describe("reading something", () => {
+    it("asks with a GET", async () => {
+      /*
+       * Stripe answers a retrieval to a POST as well, treating it as an
+       * update with no fields. It is still a write — the write path, the
+       * write rate limit, and a refusal outright on an object it will not
+       * let you update.
+       */
+      answers({ id: "acct_1" })
+
+      await stripeCall("op", { ...CALL, method: "GET" })
+
+      expect(sent().method).toBe("GET")
+    })
+
+    it("sends no body", async () => {
+      answers({ id: "acct_1" })
+
+      await stripeCall("op", { ...CALL, method: "GET", form: { ignored: "x" } })
+
+      expect(sent().body).toBeUndefined()
+    })
+
+    it("says nothing about how a body it did not send was encoded", async () => {
+      answers({ id: "acct_1" })
+
+      await stripeCall("op", { ...CALL, method: "GET" })
+
+      expect((sent().headers as Record<string, string>)["content-type"]).toBeUndefined()
+    })
+
+    it("still authenticates", async () => {
+      answers({ id: "acct_1" })
+
+      await stripeCall("op", { ...CALL, method: "GET" })
+
+      expect((sent().headers as Record<string, string>)["authorization"]).toBe(
+        "Bearer sk_test_platform",
+      )
+    })
+
+    it("still acts as the connected account when asked to", async () => {
+      answers({ id: "pi_1" })
+
+      await stripeCall("op", { ...CALL, method: "GET", account: "acct_merchant" })
+
+      expect((sent().headers as Record<string, string>)["stripe-account"]).toBe("acct_merchant")
+    })
+  })
+
   it("sends the body form-encoded, which is the only kind Stripe takes", async () => {
     answers({ id: "acct_1" })
 

@@ -22,6 +22,14 @@ import { Errors } from "@checkout-studio/utils"
  * or try again, and those throw as the retryable infrastructure errors the
  * catalog already has.
  *
+ * ## Reading is a GET, and that is not a detail
+ *
+ * Stripe's API answers a retrieval to a POST as well, treating it as an
+ * update with no fields, which is why this worked for a while while being
+ * wrong. It is still a write: it takes the write path, it counts against
+ * the write rate limit, and on an object Stripe will not let you update it
+ * is refused outright. A call that only wants to know something says so.
+ *
  * ## Deadlines, because a hung call is worse than a failed one
  *
  * `fetch` waits as long as the socket stays open. A Stripe outage without a
@@ -35,6 +43,8 @@ const DEFAULT_TIMEOUT_MS = 10_000
 export interface StripeCall {
   /** The full URL. Stripe has two hosts and the caller knows which it wants. */
   url: string
+  /** `GET` to read something, which sends no body. Defaults to a write. */
+  method?: "GET" | "POST"
   /** The platform's own key. Never a connected account's. */
   secretKey: string
   /** Sent form-encoded, which is the only body Stripe's API takes. */
@@ -87,10 +97,14 @@ export async function stripeCall<T>(
 ): Promise<StripeOutcome<T>> {
   const timeoutMs = call.timeoutMs ?? DEFAULT_TIMEOUT_MS
 
-  const headers: Record<string, string> = {
-    authorization: `Bearer ${call.secretKey}`,
-    "content-type": "application/x-www-form-urlencoded",
-  }
+  const method = call.method ?? "POST"
+  const reading = method === "GET"
+
+  const headers: Record<string, string> = { authorization: `Bearer ${call.secretKey}` }
+
+  // Nothing is being sent, so saying what it is encoded as would be a
+  // statement about a body that does not exist.
+  if (!reading) headers["content-type"] = "application/x-www-form-urlencoded"
 
   if (call.account !== undefined) headers["stripe-account"] = call.account
   if (call.idempotencyKey !== undefined) headers["idempotency-key"] = call.idempotencyKey
@@ -99,9 +113,9 @@ export async function stripeCall<T>(
 
   try {
     response = await fetch(call.url, {
-      method: "POST",
+      method,
       headers,
-      body: new URLSearchParams(call.form ?? {}).toString(),
+      ...(reading ? {} : { body: new URLSearchParams(call.form ?? {}).toString() }),
       signal: AbortSignal.timeout(timeoutMs),
     })
   } catch (error) {
