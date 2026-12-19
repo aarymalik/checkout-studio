@@ -1005,6 +1005,33 @@ claim this has no worker to honour yet.
 data anything branches on, and a handler that threw with a stack attached
 would otherwise write kilobytes into a table nothing prunes.
 
+`account.updated` is the first handler, and it closes the half of step 2
+that has been waiting for an endpoint to arrive on. A merchant who finishes
+onboarding, loses a capability or has requirements added changes nothing at
+our end until somebody looks, and until then a checkout either refuses
+payments it could take or offers payments it cannot.
+
+The account is retrieved rather than read out of the event. "A webhook tells
+you an event occurred. Retrieving the object tells you what is true now" —
+the payload is authentic, the signature proved that, but it is a photograph
+of a moment that may already have passed. That is also the whole of how
+out-of-order delivery is handled: Stripe promises no order, and two updates
+arriving backwards would otherwise leave the older one's capabilities in
+place for good, where retrieving means the last delivery to run writes what
+is currently true whichever order they came in.
+
+`syncAccount` updates every connection for the account, because one Stripe
+account may serve several projects and a merchant whose second checkout
+still believed it could not charge would be a bug nobody could explain. It
+does not touch `status`: a connection a merchant revoked stays revoked
+however healthy the account behind it looks, and resurrecting one from a
+capability refresh would reconnect something deliberately disconnected.
+
+A refusal from Stripe is raised rather than swallowed. An account we hold a
+connection for that Stripe will not describe is worth somebody looking at,
+and a merchant who deauthorized us is a different event with its own handler
+rather than something to infer from a 404.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And

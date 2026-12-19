@@ -315,3 +315,100 @@ describe("finding the projects an account belongs to", () => {
     ])
   })
 })
+
+describe("syncing an account", () => {
+  const CURRENT = {
+    ...ACCOUNT,
+    chargesEnabled: false,
+    payoutsEnabled: false,
+    detailsSubmitted: false,
+    defaultCurrency: "usd",
+    country: "US",
+    capabilities: { card_payments: "pending" },
+    requirements: { currently_due: ["individual.id_number"] },
+  }
+
+  it("brings a connection up to date with Stripe", async () => {
+    const tenant = await aProject()
+    await stripeConnectionRepository.connect(tenant, ACCOUNT, NOW)
+
+    await stripeConnectionRepository.syncAccount(CURRENT, LATER)
+
+    const stored = await stripeConnectionRepository.find(tenant)
+
+    expect(stored).toMatchObject({
+      chargesEnabled: false,
+      payoutsEnabled: false,
+      detailsSubmitted: false,
+      defaultCurrency: "usd",
+      country: "US",
+      lastSyncedAt: LATER,
+    })
+    expect(stored?.requirements).toStrictEqual({ currently_due: ["individual.id_number"] })
+  })
+
+  it("brings every project the account serves up to date", async () => {
+    // A merchant whose second checkout still believed it could not charge
+    // would be a bug nobody could explain.
+    const first = await aProject()
+    const second = await aProject()
+    await stripeConnectionRepository.connect(first, { ...ACCOUNT, chargesEnabled: false }, NOW)
+    await stripeConnectionRepository.connect(second, { ...ACCOUNT, chargesEnabled: false }, NOW)
+
+    const changed = await stripeConnectionRepository.syncAccount(ACCOUNT, LATER)
+
+    expect(changed).toBe(2)
+    expect((await stripeConnectionRepository.find(second))?.chargesEnabled).toBe(true)
+  })
+
+  it("leaves a revoked connection revoked", async () => {
+    /*
+     * A connection a merchant took back stays taken back however healthy the
+     * account behind it looks. Resurrecting one from a capability refresh
+     * would reconnect something that was deliberately disconnected.
+     */
+    const tenant = await aProject()
+    await stripeConnectionRepository.connect(tenant, ACCOUNT, NOW)
+    await prisma.stripeConnection.update({
+      where: { projectId: tenant.projectId },
+      data: { status: "revoked" },
+    })
+
+    await stripeConnectionRepository.syncAccount(ACCOUNT, LATER)
+
+    expect((await stripeConnectionRepository.find(tenant))?.status).toBe("revoked")
+  })
+
+  it("does not rewrite when the project first had an account", async () => {
+    const tenant = await aProject()
+    await stripeConnectionRepository.connect(tenant, ACCOUNT, NOW)
+
+    await stripeConnectionRepository.syncAccount(ACCOUNT, LATER)
+
+    expect((await stripeConnectionRepository.find(tenant))?.connectedAt).toEqual(NOW)
+  })
+
+  it("touches no other account", async () => {
+    const mine = await aProject()
+    const theirs = await aProject()
+    await stripeConnectionRepository.connect(mine, ACCOUNT, NOW)
+    await stripeConnectionRepository.connect(
+      theirs,
+      { ...ACCOUNT, stripeAccountId: "acct_2", chargesEnabled: false },
+      NOW,
+    )
+
+    await stripeConnectionRepository.syncAccount(ACCOUNT, LATER)
+
+    expect((await stripeConnectionRepository.find(theirs))?.chargesEnabled).toBe(false)
+  })
+
+  it("says it changed nothing for an account nobody connected", async () => {
+    expect(
+      await stripeConnectionRepository.syncAccount(
+        { ...ACCOUNT, stripeAccountId: "acct_x" },
+        LATER,
+      ),
+    ).toBe(0)
+  })
+})

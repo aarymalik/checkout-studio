@@ -109,6 +109,44 @@ export const stripeConnectionRepository = {
   },
 
   /**
+   * Brings every connection for an account up to date with Stripe.
+   *
+   * What `account.updated` is for, and what step 2 of Phase 13 was waiting
+   * on. A merchant who finishes onboarding, loses a capability, or has
+   * requirements added changes nothing at our end until somebody looks.
+   *
+   * Every connection, because one Stripe account may serve several
+   * projects, and a merchant whose second checkout still believed it could
+   * not charge would be a bug nobody could explain.
+   *
+   * `status` is not touched. A connection a merchant revoked stays revoked
+   * however healthy the account behind it looks; resurrecting one from a
+   * capability refresh would reconnect something that was deliberately
+   * disconnected. `connectedAt` is not touched either — it records when the
+   * project first had an account, which this does not change.
+   *
+   * Answers how many rows it changed, which is how a caller can tell a sync
+   * that found nothing from one that worked.
+   */
+  async syncAccount(facts: ConnectionFacts, now: Date): Promise<number> {
+    const updated = await prisma.stripeConnection.updateMany({
+      where: { stripeAccountId: facts.stripeAccountId },
+      data: {
+        chargesEnabled: facts.chargesEnabled,
+        payoutsEnabled: facts.payoutsEnabled,
+        detailsSubmitted: facts.detailsSubmitted,
+        defaultCurrency: facts.defaultCurrency,
+        country: facts.country,
+        capabilities: facts.capabilities as object,
+        requirements: facts.requirements as object,
+        lastSyncedAt: now,
+      },
+    })
+
+    return updated.count
+  },
+
+  /**
    * The connection a checkout charges against, or null.
    *
    * Not tenant-scoped, like the published pages and the coupons it sits
