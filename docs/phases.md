@@ -1067,6 +1067,30 @@ which is what step 14 would have hit the first time it retrieved a
 succeeded payment intent. `fetchAccount` now asks with a GET, which sends
 no body and does not describe one.
 
+Step 14 begins with `intents/retrieve.ts`, because § Order Creation begins
+with it: "RETRIEVE the intent from Stripe. Never trust the webhook
+payload's amount — retrieve it." The signature proves Stripe wrote the
+bytes and does not make them current. An event is a photograph, and by the
+time a retry of one arrives the payment may have been refunded, disputed or
+cancelled; an order built from the photograph would record a sale that no
+longer exists. It is also what makes out-of-order delivery harmless here,
+for the same reason it does in the account handler: every delivery asks the
+same question and gets the same current answer.
+
+It asks on the merchant's account, because direct charges put the intent
+there and Stripe asked without the header looks on the platform's and says
+there is no such intent — which would read as a customer paying for
+something that was never created.
+
+What comes back is `amount_received` rather than `amount`: a partial
+capture leaves the two different, and the one an order may be created
+against is the money that arrived. A missing amount is a refusal rather
+than a zero, because zero is a real amount a comparison would accept and
+"Stripe did not tell us" has to stay distinguishable from "nothing was
+taken". Metadata keeps only its string pairs, since that is all Stripe's
+metadata can hold and a number where a page id belongs would be compared
+against one.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And

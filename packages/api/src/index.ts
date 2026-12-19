@@ -17,6 +17,8 @@ export type {
 } from "./services/stripe/connect/complete"
 
 export { createIntent } from "./services/stripe/intents/create"
+export { retrieveIntent } from "./services/stripe/intents/retrieve"
+export type { RetrievedIntent } from "./services/stripe/intents/retrieve"
 export type { CreateIntentInput, CreatedIntent } from "./services/stripe/intents/create"
 
 export { handleAccountUpdated } from "./services/stripe/webhooks/handlers/account"
