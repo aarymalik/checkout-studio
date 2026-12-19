@@ -111,15 +111,44 @@ describe("finding a code", () => {
      * are allowed to exist while the documentation calls a code unique
      * case-insensitively. An insensitive search then finds two. Which one
      * comes back matters less than it being the same one every time.
+     *
+     * The times are written rather than left to the clock. Prisma fills
+     * `createdAt` in milliseconds, and two rows added in the same
+     * millisecond make this a question about row order rather than about
+     * age — which is the next test.
+     *
+     * The newer one is written first, so age is the only thing that can
+     * produce this answer. Ids are issued in the order rows are made, and
+     * ordering by them alone would otherwise look exactly like ordering by
+     * age until a coupon arrived from an import.
      */
-    await addCoupon(projectId, "SAVE10", { value: 1000 })
-    await addCoupon(projectId, "save10", { value: 9000 })
+    await addCoupon(projectId, "save10", { value: 9000, createdAt: later() })
+    await addCoupon(projectId, "SAVE10", { value: 1000, createdAt: NOW })
 
     const first = await couponRepository.findForQuote(projectId, "Save10", NOW)
     const again = await couponRepository.findForQuote(projectId, "SAVE10", NOW)
 
     expect(first?.coupon.value).toBe(1000)
     expect(again?.coupon.value).toBe(1000)
+  })
+
+  it("gives the same one every time when both were added in the same instant", async () => {
+    /*
+     * Where the guarantee above was actually coming apart. An order with
+     * nothing left to compare returns whichever row Postgres reaches first,
+     * so this test would pass and fail on the same code until the id was
+     * added as a tiebreak.
+     */
+    const instant = new Date("2026-06-01T00:00:00.000Z")
+    const upper = await addCoupon(projectId, "SAVE10", { value: 1000, createdAt: instant })
+    const lower = await addCoupon(projectId, "save10", { value: 9000, createdAt: instant })
+    const [oldest] = [upper, lower].sort()
+
+    const first = await couponRepository.findForQuote(projectId, "Save10", NOW)
+    const again = await couponRepository.findForQuote(projectId, "SAVE10", NOW)
+
+    expect(first?.coupon.id).toBe(oldest)
+    expect(again?.coupon.id).toBe(oldest)
   })
 
   it("ignores the spaces around a pasted code", async () => {
