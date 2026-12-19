@@ -1058,6 +1058,15 @@ around the dispatch for the same reason the work is deferred at all: nothing
 there can change what Stripe was told, so a failure that escaped would land
 in the platform's logs instead of ours.
 
+`stripeCall` learned to read. It sent POST for everything, which Stripe
+answers for a retrieval as well — it treats one as an update with no fields
+— and that is why asking what an account could do has been a write since the
+client was written. It takes the write path, counts against the write rate
+limit, and is refused outright on an object Stripe will not let you update,
+which is what step 14 would have hit the first time it retrieved a
+succeeded payment intent. `fetchAccount` now asks with a GET, which sends
+no body and does not describe one.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
