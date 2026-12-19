@@ -1,5 +1,7 @@
 import { createHmac } from "node:crypto"
 
+import type * as ApiModule from "@checkout-studio/api"
+import type { StripeEvent, WebhookHandlers } from "@checkout-studio/api"
 import type * as ObservabilityModule from "@checkout-studio/observability"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -19,16 +21,40 @@ const OTHER = "test-webhook-secret-fedcba9876543210"
 
 const NOW = new Date("2026-06-15T12:00:00.000Z")
 
-const { projectsForAccount, record, error, info, warn } = vi.hoisted(() => ({
-  projectsForAccount: vi.fn(),
-  record: vi.fn(),
-  error: vi.fn(),
-  info: vi.fn(),
-  warn: vi.fn(),
+const { projectsForAccount, record, dispatch, syncAccount, error, info, warn, deferred } =
+  vi.hoisted(() => ({
+    projectsForAccount: vi.fn(),
+    record: vi.fn(),
+    dispatch: vi.fn(),
+    syncAccount: vi.fn(),
+    error: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    /** Whatever the route handed to `after`, for a test to run when it likes. */
+    deferred: [] as (() => Promise<void> | void)[],
+  }))
+
+vi.mock("next/server", () => ({
+  after: (callback: () => Promise<void> | void) => {
+    deferred.push(callback)
+  },
 }))
 
+vi.mock("@checkout-studio/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof ApiModule>()
+
+  // The signature and the event reader are real, so a delivery is signed and
+  // read exactly as Stripe's would be. Only the dispatch is watched.
+  return { ...actual, dispatch }
+})
+
+/** Runs what the route deferred, as the platform would once the response is out. */
+async function runDeferred(): Promise<void> {
+  for (const callback of deferred) await callback()
+}
+
 vi.mock("@checkout-studio/database", () => ({
-  stripeConnectionRepository: { projectsForAccount },
+  stripeConnectionRepository: { projectsForAccount, syncAccount },
   webhookEventRepository: { record },
 }))
 
@@ -39,7 +65,7 @@ vi.mock("@checkout-studio/observability", async (importOriginal) => {
 })
 
 vi.mock("../../../../env", () => ({
-  getEnv: () => ({ STRIPE_WEBHOOK_SECRET: SECRET }),
+  getEnv: () => ({ STRIPE_WEBHOOK_SECRET: SECRET, STRIPE_SECRET_KEY: "sk_test_platform" }),
 }))
 
 const { POST } = await import("./route")
@@ -76,6 +102,8 @@ beforeEach(() => {
   vi.setSystemTime(NOW)
   projectsForAccount.mockResolvedValue(["prj_1"])
   record.mockResolvedValue(true)
+  dispatch.mockResolvedValue("processed")
+  deferred.length = 0
 })
 
 afterEach(() => {
@@ -121,6 +149,116 @@ describe("a delivery Stripe signed", () => {
     await POST(delivery(JSON.stringify(EVENT)))
 
     expect(record).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("processing, once the response has gone", () => {
+  it("is not done before the acknowledgement", async () => {
+    /*
+     * Stripe expects a response in seconds, and doing the work first makes
+     * it retry a request that is already succeeding. The route hands the
+     * work to `after`, so nothing has run by the time the 200 is built.
+     */
+    const response = await POST(delivery(JSON.stringify(EVENT)))
+
+    expect(response.status).toBe(200)
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(deferred).toHaveLength(1)
+  })
+
+  it("gives the event to the dispatcher afterwards", async () => {
+    await POST(delivery(JSON.stringify(EVENT)))
+    await runDeferred()
+
+    const [event, handlers] = dispatch.mock.calls[0] as [StripeEvent, WebhookHandlers]
+
+    expect(event.id).toBe("evt_1")
+    expect(Object.keys(handlers)).toEqual(["account.updated"])
+  })
+
+  it("binds the handlers to the platform key", async () => {
+    /*
+     * The only place that decides which key an `account.updated` is read
+     * with. Nothing else can check it: the handler is a closure by the time
+     * the dispatcher sees it.
+     */
+    const fetchMock = vi.fn(
+      () =>
+        new Response(JSON.stringify({ id: "acct_merchant", charges_enabled: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    await POST(delivery(JSON.stringify(EVENT)))
+    await runDeferred()
+
+    const [, handlers] = dispatch.mock.calls[0] as [StripeEvent, WebhookHandlers]
+    await handlers["account.updated"]?.({ ...EVENT, payload: {} })
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+
+    expect((init.headers as Record<string, string>)["authorization"]).toBe(
+      "Bearer sk_test_platform",
+    )
+    expect(syncAccount).toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
+
+  it("says what the dispatch came to", async () => {
+    dispatch.mockResolvedValue("unhandled")
+
+    await POST(delivery(JSON.stringify(EVENT)))
+    await runDeferred()
+
+    expect(info).toHaveBeenCalledWith(
+      "webhook.dispatched",
+      expect.objectContaining({ outcome: "unhandled", stripeEventId: "evt_1" }),
+    )
+  })
+
+  it("logs a failed handler as an error", async () => {
+    dispatch.mockResolvedValue("failed")
+
+    await POST(delivery(JSON.stringify(EVENT)))
+    await runDeferred()
+
+    expect(error).toHaveBeenCalledWith(
+      "webhook.dispatched",
+      expect.objectContaining({ outcome: "failed" }),
+    )
+  })
+
+  it("keeps a dispatcher that threw out of the platform's logs", async () => {
+    // Nothing here can change what Stripe was told, which is exactly why it
+    // has to be caught: a payment that failed to process deserves a line in
+    // our own logs rather than somebody else's.
+    dispatch.mockRejectedValue(new Error("the database fell over"))
+
+    await POST(delivery(JSON.stringify(EVENT)))
+
+    await expect(runDeferred()).resolves.toBeUndefined()
+    expect(error).toHaveBeenCalledWith(
+      "webhook.dispatch_failed",
+      expect.objectContaining({ message: "the database fell over" }),
+    )
+  })
+
+  it("defers nothing for a duplicate", async () => {
+    record.mockResolvedValue(false)
+
+    await POST(delivery(JSON.stringify(EVENT)))
+
+    expect(deferred).toHaveLength(0)
+  })
+
+  it("defers nothing for an account nobody connected", async () => {
+    projectsForAccount.mockResolvedValue([])
+
+    await POST(delivery(JSON.stringify(EVENT)))
+
+    expect(deferred).toHaveLength(0)
   })
 })
 

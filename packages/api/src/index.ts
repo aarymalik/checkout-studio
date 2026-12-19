@@ -21,6 +21,12 @@ export type { CreateIntentInput, CreatedIntent } from "./services/stripe/intents
 
 export { handleAccountUpdated } from "./services/stripe/webhooks/handlers/account"
 export type { AccountSyncOptions } from "./services/stripe/webhooks/handlers/account"
+export { dispatch } from "./services/stripe/webhooks/dispatch"
+export type {
+  DispatchOutcome,
+  WebhookHandler,
+  WebhookHandlers,
+} from "./services/stripe/webhooks/dispatch"
 export { readEvent } from "./services/stripe/webhooks/event"
 export type { EventOutcome, EventRefusal, StripeEvent } from "./services/stripe/webhooks/event"
 export { SIGNATURE_TOLERANCE_SECONDS, verifySignature } from "./services/stripe/webhooks/signature"
