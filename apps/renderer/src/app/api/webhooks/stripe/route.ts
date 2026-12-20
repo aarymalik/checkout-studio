@@ -1,6 +1,12 @@
 import { after } from "next/server"
 
-import { dispatch, handleAccountUpdated, readEvent, verifySignature } from "@checkout-studio/api"
+import {
+  dispatch,
+  handleAccountUpdated,
+  handlePaymentSucceeded,
+  readEvent,
+  verifySignature,
+} from "@checkout-studio/api"
 import type { StripeEvent, WebhookHandlers } from "@checkout-studio/api"
 import { stripeConnectionRepository, webhookEventRepository } from "@checkout-studio/database"
 import { logger } from "@checkout-studio/observability"
@@ -152,6 +158,8 @@ function handlersFor(now: Date): WebhookHandlers {
   return {
     "account.updated": (event) =>
       handleAccountUpdated(event, { secretKey: getEnv().STRIPE_SECRET_KEY, now }),
+    "payment_intent.succeeded": (event) =>
+      handlePaymentSucceeded(event, { secretKey: getEnv().STRIPE_SECRET_KEY, now }),
   }
 }
 

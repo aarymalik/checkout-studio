@@ -1154,6 +1154,28 @@ are copied from the session rather than asked for again, because they were
 recorded when the customer was actually there and database.md keeps them
 with the financial record for exactly that reason.
 
+`handlers/paymentIntent.ts` is the four of those in order — retrieve, find
+the session, verify, record — and it finishes step 14. It is also the first
+caller of `PAYMENT_AMOUNT_MISMATCH`, which the catalog gains here as the one
+code for every way the checks can fail, because there is one response to all
+of them: stop, and get a person to look. It is `critical` because somewhere
+a customer has paid and has no order, and `fatal` because both sides of the
+comparison are ours and the same two records will disagree the same way for
+ever.
+
+A payment with no session of ours is ignored rather than failed. Direct
+charges put the intent on the merchant's own account, and that account is
+theirs to use: a merchant taking a payment from their Stripe dashboard, or
+from another integration entirely, produces exactly this event on exactly
+this endpoint. It is logged, because the other thing that looks like this is
+one of our own payments whose session was lost, which is the orphan charge
+the reconciliation job exists to catch.
+
+Throwing is an acceptable answer here only because retrying is safe.
+Everything before the order is a read, and the order itself is idempotent on
+the payment intent by a database constraint, so a delivery that failed
+halfway can run again from the top without making a second order.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
