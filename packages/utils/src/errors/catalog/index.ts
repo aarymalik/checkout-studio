@@ -1,6 +1,7 @@
 import { authErrors } from "./auth"
 import { editorErrors } from "./editor"
 import { infrastructureErrors } from "./infrastructure"
+import { paymentErrors } from "./payment"
 import { resourceErrors } from "./resource"
 import { validationErrors } from "./validation"
 
@@ -16,5 +17,6 @@ export const Errors = {
   auth: authErrors,
   resource: resourceErrors,
   editor: editorErrors,
+  payment: paymentErrors,
   infrastructure: infrastructureErrors,
 } as const
