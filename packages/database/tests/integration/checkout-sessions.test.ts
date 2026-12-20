@@ -344,3 +344,127 @@ describe("the payment a session is being paid by", () => {
     expect(row?.quote).toBeNull()
   })
 })
+
+describe("where an attempt stands", () => {
+  const QUOTE = { quoteId: "qt_1", currency: "GBP", total: 10_000 }
+
+  /** A session with an intent on it, at the status a payment event finds it. */
+  async function paying(status: "open" | "processing" | "abandoned" | "completed" | "expired") {
+    const { pageId, revisionId } = await aRevision()
+    const session = await checkoutSessionRepository.open({ pageId, revisionId, now: NOW })
+
+    await checkoutSessionRepository.recordIntent(session.id, "pi_1", QUOTE)
+
+    if (status !== "open") {
+      await prisma.checkoutSession.update({ where: { id: session.id }, data: { status } })
+    }
+
+    return session
+  }
+
+  async function statusOf(id: string): Promise<string> {
+    const row = await prisma.checkoutSession.findUniqueOrThrow({
+      where: { id },
+      select: { status: true },
+    })
+
+    return row.status
+  }
+
+  it("becomes pending when the bank asks the customer to verify", async () => {
+    const session = await paying("open")
+
+    expect(await checkoutSessionRepository.recordAttempt("pi_1", "processing")).toBe("recorded")
+    expect(await statusOf(session.id)).toBe("processing")
+  })
+
+  it("reopens when a pending attempt fails", async () => {
+    /*
+     * A declined card is not the end of a checkout. The intent stays
+     * confirmable and the customer reaches for another card, so the session
+     * has to be quotable again — `find` resolves `open` and nothing else.
+     */
+    const session = await paying("processing")
+
+    expect(await checkoutSessionRepository.recordAttempt("pi_1", "open")).toBe("recorded")
+    expect(await statusOf(session.id)).toBe("open")
+  })
+
+  it("stays open when an attempt that was never pending fails", async () => {
+    const session = await paying("open")
+
+    expect(await checkoutSessionRepository.recordAttempt("pi_1", "open")).toBe("recorded")
+    expect(await statusOf(session.id)).toBe("open")
+  })
+
+  it("is abandoned when the intent is canceled", async () => {
+    const session = await paying("open")
+
+    expect(await checkoutSessionRepository.recordAttempt("pi_1", "abandoned")).toBe("recorded")
+    expect(await statusOf(session.id)).toBe("abandoned")
+  })
+
+  it("will not reopen a session that has been paid", async () => {
+    /*
+     * The one that matters. Stripe delivers a failed and a succeeded event
+     * for the same intent when a retry on it goes through, and the order
+     * the two handlers run in is not ours to choose. A paid session that
+     * reopened would be quotable again with an order already against it.
+     */
+    const session = await paying("completed")
+
+    expect(await checkoutSessionRepository.recordAttempt("pi_1", "open")).toBe("decided")
+    expect(await statusOf(session.id)).toBe("completed")
+  })
+
+  it("will not revive a session the clock closed", async () => {
+    const session = await paying("expired")
+
+    expect(await checkoutSessionRepository.recordAttempt("pi_1", "open")).toBe("decided")
+    expect(await statusOf(session.id)).toBe("expired")
+  })
+
+  it("will not move one that was already abandoned", async () => {
+    // Stripe does not revive a canceled intent, so nothing that arrives
+    // afterwards is news about this attempt.
+    const session = await paying("abandoned")
+
+    expect(await checkoutSessionRepository.recordAttempt("pi_1", "processing")).toBe("decided")
+    expect(await statusOf(session.id)).toBe("abandoned")
+  })
+
+  it("is unknown when no session is being paid by the intent", async () => {
+    // A merchant's own account is theirs to take payments on, and those
+    // events arrive on our endpoint looking exactly like ours.
+    await paying("open")
+
+    expect(await checkoutSessionRepository.recordAttempt("pi_elsewhere", "open")).toBe("unknown")
+  })
+
+  it("moves only the session paying with that intent", async () => {
+    const other = await paying("open")
+    const { pageId, revisionId } = await aRevision()
+    const mine = await checkoutSessionRepository.open({ pageId, revisionId, now: NOW })
+
+    await checkoutSessionRepository.recordIntent(mine.id, "pi_2", QUOTE)
+
+    expect(await checkoutSessionRepository.recordAttempt("pi_2", "abandoned")).toBe("recorded")
+    expect(await statusOf(mine.id)).toBe("abandoned")
+    expect(await statusOf(other.id)).toBe("open")
+  })
+
+  it("leaves the quote it was priced at alone", async () => {
+    // The order a later success builds is made of these, and a failed
+    // attempt is not a reason to forget what the customer agreed to.
+    const session = await paying("open")
+
+    await checkoutSessionRepository.recordAttempt("pi_1", "processing")
+
+    expect(await checkoutSessionRepository.findByIntent("pi_1")).toStrictEqual({
+      id: session.id,
+      pageId: session.pageId,
+      revisionId: session.revisionId,
+      quote: QUOTE,
+    })
+  })
+})

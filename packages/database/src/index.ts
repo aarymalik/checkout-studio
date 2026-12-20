@@ -15,6 +15,8 @@ export {
   checkoutSessionRepository,
 } from "./repositories/checkoutSession"
 export type {
+  AttemptRecord,
+  AttemptStatus,
   OpenCheckoutSession,
   PayingCheckoutSession,
   StoredCheckoutSession,

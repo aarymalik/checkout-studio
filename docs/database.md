@@ -544,7 +544,8 @@ Fields:
 - revisionId (the revision being served)
 - status (`open` · `processing` · `completed` · `abandoned` · `expired`)
 - latestQuoteId
-- stripePaymentIntentId
+- quote (the priced cart the PaymentIntent was created for, frozen at that moment)
+- stripePaymentIntentId (unique)
 - couponRedemptionId
 - ip
 - userAgent
@@ -552,6 +553,28 @@ Fields:
 - expiresAt (24 hours)
 
 The session is how the server finds the existing PaymentIntent to update when the cart changes, and how `/api/checkout/status/{sessionId}` answers before an order exists.
+
+`quote` is what a webhook arriving days later checks the amount against and builds the order's lines from. It is frozen rather than re-derived: re-pricing at webhook time would quote today's catalogue against yesterday's cart.
+
+### Status
+
+```
+         ┌──────────── payment_intent.payment_failed ────────────┐
+         ▼                                                       │
+       open ──── payment_intent.requires_action ──────────▶ processing
+         │                                                       │
+         ├──────── payment_intent.canceled ──────────────────────┤
+         │                                                       ▼
+         │                                                  abandoned
+         │
+         └──── expiresAt passes, nothing paid ──────────────▶ expired
+
+       open or processing ──── an order is written ──────▶ completed
+```
+
+`completed`, `abandoned` and `expired` are final. Nothing a later event says moves a session out of them — Stripe delivers a failed and a succeeded event for one intent when a retry on it goes through, and a paid session that reopened would be quotable again with an order already against it.
+
+`completed` is written inside the order's transaction, never on its own: a session is paid only once there is an order to prove it.
 
 ---
 
