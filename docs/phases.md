@@ -1176,6 +1176,34 @@ Everything before the order is a read, and the order itself is idempotent on
 the payment intent by a database constraint, so a delivery that failed
 halfway can run again from the top without making a second order.
 
+The three `payment_intent` events that are not a success need somewhere to
+put what they say, and § Handled Events says where: "record attempt",
+"record pending state", "mark abandoned" — all three are the session's
+status and none of them is an order. So `recordAttempt` moves the session a
+payment belongs to, and the whole of the design is which statuses it will
+move from.
+
+A declined card lands back at `open`. It is not the end of a checkout: the
+intent stays confirmable, the customer reaches for another card, and `find`
+resolves `open` and nothing else, so anything else would leave a live
+checkout that cannot be re-quoted. `requires_action` is `processing`, which
+is the 3D Secure row of § Failure Modes — a payment waiting on a bank, not
+on us. A canceled intent is `abandoned`, and Stripe does not revive one.
+
+The guard is in the `WHERE` rather than read-then-written, and `completed`,
+`abandoned` and `expired` are not in it. Stripe delivers a failed and a
+succeeded event for one intent when a retry on it goes through, and which
+of two handlers runs first is not ours to choose; a paid session that
+reopened would be quotable again with an order already against it. Narrowing
+the write is what makes the loser of that race harmless instead of merely
+unlikely.
+
+Nothing moving has two causes and they are not the same thing, so they come
+back as different answers. No session at all is a payment on the merchant's
+own account, ignored for the same reason a success with no session is. A
+session that is already decided is the race above, and worth a line in the
+log rather than silence.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And

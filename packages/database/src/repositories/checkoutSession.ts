@@ -67,6 +67,24 @@ export interface PayingCheckoutSession {
   quote: unknown
 }
 
+/**
+ * What a payment event can leave a session at.
+ *
+ * `open` is where a failed attempt lands: a declined card is not the end of
+ * a checkout, it is the customer reaching for another one, and the intent
+ * stays confirmable. `processing` is a payment waiting on the customer —
+ * a bank's 3D Secure challenge, per stripe-integration.md § Failure Modes.
+ * `abandoned` is a canceled intent, which Stripe will not revive.
+ */
+export type AttemptStatus = "open" | "processing" | "abandoned"
+
+/**
+ * recorded — the session moved.
+ * decided — it is already paid, abandoned or expired, and did not move.
+ * unknown — no session is being paid by this intent.
+ */
+export type AttemptRecord = "recorded" | "decided" | "unknown"
+
 const COLUMNS = {
   id: true,
   pageId: true,
@@ -152,6 +170,44 @@ export const checkoutSessionRepository = {
       where: { stripePaymentIntentId: intentId },
       select: { id: true, pageId: true, revisionId: true, quote: true },
     })
+  },
+
+  /**
+   * Where an attempt stands, when a payment event says it moved.
+   *
+   * `AttemptStatus` has no `completed`: that one is written inside the
+   * order's transaction, because a session is only paid once there is an
+   * order to prove it. Nor `expired`, which belongs to the clock.
+   */
+  async recordAttempt(intentId: string, status: AttemptStatus): Promise<AttemptRecord> {
+    /*
+     * Guarded in the WHERE rather than read-then-written. A succeeded and a
+     * failed event for one intent can be delivered at once — Stripe sends
+     * both when a retry on the same intent goes through — and the order of
+     * two handlers is not ours to choose. Narrowing the write to the
+     * undecided statuses is what stops the loser reopening a paid session.
+     */
+    const moved = await prisma.checkoutSession.updateMany({
+      // The undecided statuses, and only those: `completed`, `abandoned` and
+      // `expired` are final.
+      where: { stripePaymentIntentId: intentId, status: { in: ["open", "processing"] } },
+      data: { status },
+    })
+
+    if (moved.count > 0) return "recorded"
+
+    /*
+     * Nothing moved, and the two reasons are not the same thing. No row at
+     * all is a payment on the merchant's own account, which is theirs to
+     * make and ours to ignore. A row that is already decided is the race
+     * above, and worth a line in the log rather than silence.
+     */
+    const existing = await prisma.checkoutSession.findUnique({
+      where: { stripePaymentIntentId: intentId },
+      select: { id: true },
+    })
+
+    return existing === null ? "unknown" : "decided"
   },
 
   /**
