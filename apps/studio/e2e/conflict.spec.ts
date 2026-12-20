@@ -221,8 +221,14 @@ test("autosave works again once the conflict is resolved", async ({ context, pag
   // the editor conflicts with itself for the rest of the session.
   await rename(page, "Mine", "After")
 
-  await expect(page.getByText("Unsaved changes", { exact: true })).toBeHidden({ timeout: 20_000 })
-  expect(await storedNames(pageId)).toContain("After")
+  /*
+   * Polled, not inferred from the indicator going quiet. `toBeHidden` is
+   * satisfied by a label that has not appeared yet, so it cannot stand in for
+   * a save completing: it passes before autosave has begun, and the read that
+   * followed it then ran against the document as it was. This waits on the
+   * write itself, which is the claim the test is making.
+   */
+  await expect.poll(async () => storedNames(pageId), { timeout: 20_000 }).toContain("After")
 })
 
 test("the prompt can be put aside and brought back", async ({ context, page }) => {

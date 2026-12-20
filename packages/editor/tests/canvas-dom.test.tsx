@@ -1,4 +1,4 @@
-import { act, render, renderHook } from "@testing-library/react"
+import { act, render, renderHook, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ReactNode } from "react"
 
@@ -544,13 +544,18 @@ describe("auto-scroll through a hook", () => {
 
     act(() => result.current.scroll.track({ x: 2, y: 150 }))
 
-    // Two frames: the first sets the clock and moves nothing, because treating
-    // it as a full frame makes the first step jump.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 80))
+    /*
+     * Waited for rather than slept through. This needs two animation frames —
+     * the first sets the clock and moves nothing, because treating it as a
+     * full frame makes the first step jump — and jsdom drives them off a
+     * timer, so a fixed 80ms is a bet on the event loop rather than a
+     * statement about the hook. Under a loaded run it loses: one frame lands,
+     * nothing has panned yet, and the test fails for a reason that is not
+     * about the code.
+     */
+    await waitFor(() => {
+      expect(result.current.viewport.transform.pan.x).toBeGreaterThan(0)
     })
-
-    expect(result.current.viewport.transform.pan.x).toBeGreaterThan(0)
 
     const moved = result.current.viewport.transform.pan.x
 
@@ -585,15 +590,20 @@ describe("auto-scroll through a hook", () => {
 
   it("stops when the surface goes away mid-gesture", async () => {
     const surface = { current: null } as { current: HTMLElement | null }
-    const { result } = renderHook(() => useAutoScroll(surface), { wrapper })
+    const { result } = renderHook(
+      () => ({ scroll: useAutoScroll(surface), viewport: useViewport() }),
+      { wrapper },
+    )
 
-    act(() => result.current.track({ x: 2, y: 2 }))
+    act(() => result.current.scroll.track({ x: 2, y: 2 }))
 
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 40))
     })
 
-    expect(true).toBe(true)
+    // There is no surface to measure an edge against, so there is no edge to
+    // be near. The loop has to give up rather than pan against a zero box.
+    expect(result.current.viewport.transform.pan).toEqual({ x: 0, y: 0 })
   })
 })
 
