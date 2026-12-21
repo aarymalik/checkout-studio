@@ -1204,6 +1204,29 @@ own account, ignored for the same reason a success with no session is. A
 session that is already decided is the race above, and worth a line in the
 log rather than silence.
 
+The three handlers over it are thin, and the one decision in them is what
+they do not do: none retrieves anything from Stripe. The success path
+retrieves because § Order Creation says to — "Never trust the webhook
+payload's amount — retrieve it" — and that is a rule about money. None is
+read here. What gets written is decided by the event's type, which the
+signature already covers, so a round trip per delivery would buy an answer
+nothing branches on.
+
+The one thing read out of the payload is the intent's id, and it is used
+only as a key against a unique column of ours. A wrong one finds no session
+and is logged as somebody else's payment, which is what happens to a real
+payment of the merchant's own anyway.
+
+They check no account either, where the success handler throws without one.
+That handler needs it to ask Stripe about the intent and to stamp the order
+with it; these write nothing that names an account, so there is nothing to
+check it against. The route has already refused an event whose account
+nobody has connected.
+
+`decided` is logged rather than raised. A handler that threw would fail the
+row and queue a retry that would reach the same answer for ever, when the
+answer is that the session is already where it should be.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And

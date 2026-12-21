@@ -29,7 +29,12 @@ export type { RetrievedIntent } from "./services/stripe/intents/retrieve"
 export type { CreateIntentInput, CreatedIntent } from "./services/stripe/intents/create"
 
 export { handleAccountUpdated } from "./services/stripe/webhooks/handlers/account"
-export { handlePaymentSucceeded } from "./services/stripe/webhooks/handlers/paymentIntent"
+export {
+  handlePaymentCanceled,
+  handlePaymentFailed,
+  handlePaymentRequiresAction,
+  handlePaymentSucceeded,
+} from "./services/stripe/webhooks/handlers/paymentIntent"
 export type { PaymentHandlerOptions } from "./services/stripe/webhooks/handlers/paymentIntent"
 export type { AccountSyncOptions } from "./services/stripe/webhooks/handlers/account"
 export { dispatch } from "./services/stripe/webhooks/dispatch"

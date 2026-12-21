@@ -57,14 +57,15 @@ const INTENT = {
   metadata: { pageId: "page_1", revisionId: "rev_1", quoteId: "qt_1" },
 }
 
-const { findByIntent, record, info } = vi.hoisted(() => ({
+const { findByIntent, recordAttempt, record, info } = vi.hoisted(() => ({
   findByIntent: vi.fn(),
+  recordAttempt: vi.fn(),
   record: vi.fn(),
   info: vi.fn(),
 }))
 
 vi.mock("@checkout-studio/database", () => ({
-  checkoutSessionRepository: { findByIntent },
+  checkoutSessionRepository: { findByIntent, recordAttempt },
   orderRepository: { record },
 }))
 
@@ -74,7 +75,12 @@ vi.mock("@checkout-studio/observability", async (importOriginal) => {
   return { ...actual, logger: { ...actual.logger, info } }
 })
 
-const { handlePaymentSucceeded } = await import("./paymentIntent")
+const {
+  handlePaymentCanceled,
+  handlePaymentFailed,
+  handlePaymentRequiresAction,
+  handlePaymentSucceeded,
+} = await import("./paymentIntent")
 
 const fetchMock = vi.fn()
 
@@ -108,6 +114,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock)
   answers(INTENT)
   findByIntent.mockResolvedValue(SESSION)
+  recordAttempt.mockResolvedValue("recorded")
   record.mockResolvedValue({ id: "ord_1", created: true })
 })
 
@@ -267,5 +274,124 @@ describe("an event it cannot act on", () => {
 
     expect(findByIntent).not.toHaveBeenCalled()
     expect(record).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * The three that are not a success.
+ *
+ * Each is one write and the repository decides whether it lands, so what is
+ * tested here is the mapping — which event means which status — and that
+ * nothing asks Stripe anything, since none of them reads an amount.
+ */
+describe("a payment that did not become an order", () => {
+  function attempt(type: string, payload: Record<string, unknown> = {}) {
+    return {
+      ...event(),
+      type,
+      payload: { id: "evt_1", data: { object: { id: "pi_1" } }, ...payload },
+    }
+  }
+
+  it("reopens the session when the card is declined", async () => {
+    // Not the end of a checkout: the intent stays confirmable and the
+    // customer reaches for another card.
+    await handlePaymentFailed(attempt("payment_intent.payment_failed"))
+
+    expect(recordAttempt).toHaveBeenCalledWith("pi_1", "open")
+  })
+
+  it("marks it pending when the bank wants the customer to verify", async () => {
+    await handlePaymentRequiresAction(attempt("payment_intent.requires_action"))
+
+    expect(recordAttempt).toHaveBeenCalledWith("pi_1", "processing")
+  })
+
+  it("abandons it when the intent is canceled", async () => {
+    await handlePaymentCanceled(attempt("payment_intent.canceled"))
+
+    expect(recordAttempt).toHaveBeenCalledWith("pi_1", "abandoned")
+  })
+
+  it("asks Stripe nothing, there being no amount to check", async () => {
+    await handlePaymentFailed(attempt("payment_intent.payment_failed"))
+
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("writes no order", async () => {
+    await handlePaymentCanceled(attempt("payment_intent.canceled"))
+
+    expect(record).not.toHaveBeenCalled()
+  })
+
+  it("reads the intent from the payload, not from the amount it carries", async () => {
+    await handlePaymentFailed(
+      attempt("payment_intent.payment_failed", {
+        data: { object: { id: "pi_other", amount: 1 } },
+      }),
+    )
+
+    expect(recordAttempt).toHaveBeenCalledWith("pi_other", "open")
+  })
+
+  it("says so when the payment is somebody else's", async () => {
+    // A merchant's own account is theirs to take payments on, and those
+    // events arrive here looking exactly like ours.
+    recordAttempt.mockResolvedValue("unknown")
+
+    await handlePaymentCanceled(attempt("payment_intent.canceled"))
+
+    expect(info).toHaveBeenCalledWith("webhook.payment.not_ours", {
+      intentId: "pi_1",
+      account: "acct_merchant",
+    })
+  })
+
+  it("does not raise a session that was already decided", async () => {
+    /*
+     * The race: a failed and a succeeded event for one intent, delivered
+     * together when a retry on it goes through. The repository refused the
+     * move, which is the correct outcome and not an error.
+     */
+    recordAttempt.mockResolvedValue("decided")
+
+    await expect(
+      handlePaymentFailed(attempt("payment_intent.payment_failed")),
+    ).resolves.toBeUndefined()
+
+    expect(info).toHaveBeenCalledWith("webhook.payment.attempt", {
+      intentId: "pi_1",
+      type: "payment_intent.payment_failed",
+      status: "open",
+      outcome: "decided",
+    })
+  })
+
+  it("logs the move it made", async () => {
+    await handlePaymentRequiresAction(attempt("payment_intent.requires_action"))
+
+    expect(info).toHaveBeenCalledWith("webhook.payment.attempt", {
+      intentId: "pi_1",
+      type: "payment_intent.requires_action",
+      status: "processing",
+      outcome: "recorded",
+    })
+  })
+
+  it("refuses one naming no payment intent", async () => {
+    await expect(
+      handlePaymentFailed(attempt("payment_intent.payment_failed", { data: { object: {} } })),
+    ).rejects.toThrow("evt_1")
+
+    expect(recordAttempt).not.toHaveBeenCalled()
+  })
+
+  it("acts on an event about no connected account, having nothing to check it against", async () => {
+    // Unlike the success path, which needs the account to ask Stripe about
+    // the intent and to stamp the order with it.
+    await handlePaymentCanceled({ ...attempt("payment_intent.canceled"), account: null })
+
+    expect(recordAttempt).toHaveBeenCalledWith("pi_1", "abandoned")
   })
 })

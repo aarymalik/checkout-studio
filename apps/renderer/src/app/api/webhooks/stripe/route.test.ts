@@ -173,7 +173,13 @@ describe("processing, once the response has gone", () => {
     const [event, handlers] = dispatch.mock.calls[0] as [StripeEvent, WebhookHandlers]
 
     expect(event.id).toBe("evt_1")
-    expect(Object.keys(handlers)).toEqual(["account.updated", "payment_intent.succeeded"])
+    expect(Object.keys(handlers)).toEqual([
+      "account.updated",
+      "payment_intent.succeeded",
+      "payment_intent.payment_failed",
+      "payment_intent.requires_action",
+      "payment_intent.canceled",
+    ])
   })
 
   it("binds the handlers to the platform key", async () => {
