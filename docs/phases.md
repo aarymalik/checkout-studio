@@ -1227,6 +1227,33 @@ nobody has connected.
 row and queue a retry that would reach the same answer for ever, when the
 answer is that the session is already where it should be.
 
+Step 17 begins at the same end, with the write. § Refunds puts the status
+change on the webhook rather than beside the request — "The order status is
+updated by webhook, not by the API response — the same trust rule as
+payment" — and the reason is wider than trust: a refund a merchant makes
+from Stripe's own dashboard never touches our API at all, and arrives here
+identically to one ours asked for.
+
+`recordRefund` sets the figure rather than adding to it, because Stripe
+reports the running total on the charge. That one choice is what makes the
+write idempotent and order-independent at once: the same delivery twice
+sets the same number, and three partial refunds end at the same place
+whatever order they arrive in. Adding would double a redelivery, which is
+the bug this shape cannot have.
+
+A figure smaller than the one already held is refused, in the `WHERE` rather
+than after a read. Two refunds delivered backwards would otherwise write the
+first one's total over the second's and leave the order claiming less came
+back than actually did. Equal is allowed through, since it writes the same
+values and refusing it would make an ordinary redelivery look like a
+conflict.
+
+Past the total still reads as `refunded`. Stripe refunds against the charge
+and a merchant refunding by hand is not bound by our arithmetic, so the
+figure is stored as it comes and "more than all of it" is still all of it.
+A zero leaves the order `paid`, which only matters because the number
+arrives from outside.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And

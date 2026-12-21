@@ -72,6 +72,48 @@ export interface RecordedOrder {
   created: boolean
 }
 
+/** What Stripe says has been refunded on one payment, in total. */
+export interface RefundFacts {
+  stripePaymentIntentId: string
+  /**
+   * Everything refunded so far, not this refund's own amount.
+   *
+   * Stripe reports a running total on the charge, which is what makes this
+   * write idempotent: the same delivery twice sets the same figure, and
+   * three partial refunds in any order of arrival end at the same place.
+   */
+  amountRefunded: number
+}
+
+/**
+ * recorded — the order moved.
+ * stale — a later delivery already recorded more. Nothing was written.
+ * unknown — no order was made for this payment.
+ */
+export type RefundRecord = "recorded" | "stale" | "unknown"
+
+/**
+ * What a refunded total says an order is now.
+ *
+ * Nothing refunded leaves it `paid`, which only matters because the figure
+ * arrives from outside: a `charge.refunded` carrying a zero would otherwise
+ * mark an order partially refunded for no money.
+ *
+ * At or past the total it is `refunded`. Past is reachable — Stripe refunds
+ * against the charge, and a merchant who refunds by hand from their own
+ * dashboard is not bound by our arithmetic — and "more than all of it" is
+ * still all of it.
+ */
+function statusFor(
+  amountRefunded: number,
+  total: number,
+): "paid" | "partially_refunded" | "refunded" {
+  if (amountRefunded <= 0) return "paid"
+  if (amountRefunded >= total) return "refunded"
+
+  return "partially_refunded"
+}
+
 export const orderRepository = {
   /**
    * Records an order for a payment, once.
@@ -141,5 +183,59 @@ export const orderRepository = {
 
       return { id: existing.id, created: false }
     }
+  },
+
+  /**
+   * Records what has been refunded on a payment, and what that makes it.
+   *
+   * § Refunds: "The order status is updated by webhook, not by the API
+   * response — the same trust rule as payment." A refund our dashboard
+   * asked for and a refund the merchant made from Stripe's own dashboard
+   * arrive here identically, which is the point of putting the write on
+   * this side rather than beside the request.
+   *
+   * ## The figure is set, not added to
+   *
+   * Stripe reports the running total, so assignment is what makes this
+   * idempotent and order-independent at once. Adding would double a
+   * redelivered event, and partial refunds "accumulate" in Stripe's
+   * counting rather than in ours.
+   *
+   * ## A smaller figure than we hold is refused
+   *
+   * Two refunds delivered backwards would otherwise write the first one's
+   * total over the second's and leave the order claiming less was returned
+   * than actually was. The comparison is in the `WHERE`, so a delivery that
+   * loses the race loses it in the database rather than in a read somebody
+   * else has already invalidated. Equal is allowed through: it writes the
+   * same values, and refusing it would make a duplicate look like a
+   * conflict.
+   */
+  async recordRefund(facts: RefundFacts): Promise<RefundRecord> {
+    /*
+     * The total is needed to know what the refund amounts to, and no
+     * `updateMany` can compare two columns. It is safe to read first
+     * because an order's total never changes after it is written — only
+     * `amountRefunded` moves, and that one is guarded below.
+     */
+    const order = await prisma.order.findUnique({
+      where: { stripePaymentIntentId: facts.stripePaymentIntentId },
+      select: { total: true },
+    })
+
+    if (order === null) return "unknown"
+
+    const moved = await prisma.order.updateMany({
+      where: {
+        stripePaymentIntentId: facts.stripePaymentIntentId,
+        amountRefunded: { lte: facts.amountRefunded },
+      },
+      data: {
+        amountRefunded: facts.amountRefunded,
+        status: statusFor(facts.amountRefunded, order.total),
+      },
+    })
+
+    return moved.count > 0 ? "recorded" : "stale"
   },
 }

@@ -490,6 +490,10 @@ Fields:
 - metadata
 - createdAt
 
+`amountRefunded` is everything refunded on the payment, as Stripe counts it — a running total, not one refund's amount. It is set from the webhook rather than added to, which is what makes a redelivered event harmless and two refunds arriving backwards end in the right place. `status` is derived from it: nothing back is `paid`, some of it `partially_refunded`, all or more `refunded`.
+
+`refund_pending` is written when our dashboard asks Stripe for a refund, and left by the webhook that confirms it. A refund a merchant makes from Stripe's own dashboard never passes through that state, because it never touches our API.
+
 `revisionId` records exactly which published revision the customer saw. Dispute evidence depends on it, so a revision referenced by an order is never pruned.
 
 `ip`, `userAgent`, and `formData` are dispute evidence. They are part of the financial record and follow its retention, not the 7-day telemetry retention in [observability.md](./observability.md).
