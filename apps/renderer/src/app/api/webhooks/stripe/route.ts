@@ -3,6 +3,7 @@ import { after } from "next/server"
 import {
   dispatch,
   handleAccountUpdated,
+  handleChargeRefunded,
   handlePaymentCanceled,
   handlePaymentFailed,
   handlePaymentRequiresAction,
@@ -168,6 +169,8 @@ function handlersFor(now: Date): WebhookHandlers {
     "payment_intent.payment_failed": handlePaymentFailed,
     "payment_intent.requires_action": handlePaymentRequiresAction,
     "payment_intent.canceled": handlePaymentCanceled,
+    "charge.refunded": (event) =>
+      handleChargeRefunded(event, { secretKey: getEnv().STRIPE_SECRET_KEY }),
   }
 }
 
