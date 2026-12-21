@@ -1,4 +1,5 @@
 import { checkoutSessionRepository, orderRepository } from "@checkout-studio/database"
+import type { AttemptStatus } from "@checkout-studio/database"
 import { logger } from "@checkout-studio/observability"
 import { Errors } from "@checkout-studio/utils"
 
@@ -133,4 +134,78 @@ export async function handlePaymentSucceeded(
     intentId,
     total: checked.cart.total,
   })
+}
+
+/**
+ * The three `payment_intent` events that are not a success.
+ *
+ * § Handled Events asks for "record attempt", "record pending state" and
+ * "mark abandoned". All three are the session's status, and the repository
+ * decides what may move — a paid session never reopens, whichever order the
+ * deliveries arrive in.
+ *
+ * ## Nothing is retrieved from Stripe
+ *
+ * The success path retrieves because § Order Creation says to: "Never trust
+ * the webhook payload's amount — retrieve it." That is a rule about money,
+ * and none is read here. What gets written is decided by the event's type,
+ * which the signature already covers, so an extra round trip per delivery
+ * would buy an answer nothing branches on.
+ *
+ * The one thing read out of the payload is the intent's id, and it is used
+ * only as a key against a unique column of ours. A wrong one finds no
+ * session and is logged as somebody else's payment, which is the same thing
+ * that happens to a real payment of the merchant's own.
+ *
+ * ## No account check, unlike the success path
+ *
+ * That handler needs the account to ask Stripe about the intent and to
+ * stamp the order with it. These write nothing that names an account, so
+ * there is nothing to check it against: the route has already refused an
+ * event whose account nobody has connected, and Stripe emits an event only
+ * on the account that owns the object.
+ */
+async function moveSession(event: StripeEvent, status: AttemptStatus): Promise<void> {
+  const intentId = intentIdIn(event.payload)
+
+  if (intentId === null) {
+    throw new Error(`Event ${event.id} names no payment intent`)
+  }
+
+  const outcome = await checkoutSessionRepository.recordAttempt(intentId, status)
+
+  if (outcome === "unknown") {
+    logger.info("webhook.payment.not_ours", { intentId, account: event.account })
+
+    return
+  }
+
+  /*
+   * `decided` is not a failure. It is a session that was already paid,
+   * abandoned or expired when this arrived — a late delivery, or the race
+   * between a failure and the retry that succeeded. Logged rather than
+   * raised, because the row is where it should be and nobody needs paging.
+   */
+  logger.info("webhook.payment.attempt", { intentId, type: event.type, status, outcome })
+}
+
+/**
+ * A declined card. The session reopens, because the customer is still there.
+ *
+ * "Record attempt, no order" — and the attempt itself is already recorded,
+ * permanently, as the `WebhookEvent` row this was dispatched from. There is
+ * no second place to put it and no order to make.
+ */
+export function handlePaymentFailed(event: StripeEvent): Promise<void> {
+  return moveSession(event, "open")
+}
+
+/** A bank wants the customer to verify. 3D Secure, per § Failure Modes. */
+export function handlePaymentRequiresAction(event: StripeEvent): Promise<void> {
+  return moveSession(event, "processing")
+}
+
+/** A canceled intent, which Stripe will not revive. */
+export function handlePaymentCanceled(event: StripeEvent): Promise<void> {
+  return moveSession(event, "abandoned")
 }

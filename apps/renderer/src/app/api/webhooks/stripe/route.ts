@@ -3,6 +3,9 @@ import { after } from "next/server"
 import {
   dispatch,
   handleAccountUpdated,
+  handlePaymentCanceled,
+  handlePaymentFailed,
+  handlePaymentRequiresAction,
   handlePaymentSucceeded,
   readEvent,
   verifySignature,
@@ -160,6 +163,11 @@ function handlersFor(now: Date): WebhookHandlers {
       handleAccountUpdated(event, { secretKey: getEnv().STRIPE_SECRET_KEY, now }),
     "payment_intent.succeeded": (event) =>
       handlePaymentSucceeded(event, { secretKey: getEnv().STRIPE_SECRET_KEY, now }),
+    // No key and no clock: these three only move the session the payment
+    // belongs to, which needs neither.
+    "payment_intent.payment_failed": handlePaymentFailed,
+    "payment_intent.requires_action": handlePaymentRequiresAction,
+    "payment_intent.canceled": handlePaymentCanceled,
   }
 }
 
