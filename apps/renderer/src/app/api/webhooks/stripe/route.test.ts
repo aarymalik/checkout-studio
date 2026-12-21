@@ -179,6 +179,7 @@ describe("processing, once the response has gone", () => {
       "payment_intent.payment_failed",
       "payment_intent.requires_action",
       "payment_intent.canceled",
+      "charge.refunded",
     ])
   })
 

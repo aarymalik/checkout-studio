@@ -1274,6 +1274,24 @@ itself reversed leaves a charge at zero, which an order can be written from;
 "Stripe did not say" filled in as zero would read as "nothing has come back"
 on a record somebody reconciles against.
 
+`handlers/charge.ts` puts the two together and closes the webhook half of
+step 17. What is new in it is how much ends quietly. A refund is the
+merchant doing something deliberate, so a charge with no payment behind it,
+a payment with no order of ours, and a delivery that arrived behind a later
+one are all ordinary — each is logged and returns. Only Stripe refusing to
+describe the charge is raised, because that is the one a retry could fix.
+
+A handler that threw on a stale delivery would fail the row and queue a
+retry that reaches the same answer for ever, which is the same reasoning
+that keeps `decided` quiet in the attempt handlers.
+
+`objectIdIn` came out of `paymentIntent.ts` on the way, because Stripe wraps
+whatever an event is about in `data.object` and a charge is found exactly
+the way an intent is. It is the only thing any handler reads out of a
+payload: everything else is retrieved, and an identifier is the one thing a
+photograph cannot get wrong, since it is used as a key against our own
+columns where a wrong one finds nothing rather than writing something.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And

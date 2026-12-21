@@ -6,6 +6,7 @@ import { Errors } from "@checkout-studio/utils"
 import { retrieveIntent } from "../../intents/retrieve"
 import { verifyPayment } from "../../orders/verify"
 import type { StripeEvent } from "../event"
+import { objectIdIn } from "./payload"
 
 /**
  * Turning a payment that succeeded into an order.
@@ -53,19 +54,6 @@ export interface PaymentHandlerOptions {
   now: Date
 }
 
-/** `data.object.id`, read defensively: it arrives from outside. */
-function intentIdIn(payload: Record<string, unknown>): string | null {
-  const data = payload["data"]
-  if (typeof data !== "object" || data === null) return null
-
-  const object = (data as Record<string, unknown>)["object"]
-  if (typeof object !== "object" || object === null) return null
-
-  const id = (object as Record<string, unknown>)["id"]
-
-  return typeof id === "string" && id !== "" ? id : null
-}
-
 export async function handlePaymentSucceeded(
   event: StripeEvent,
   options: PaymentHandlerOptions,
@@ -74,7 +62,7 @@ export async function handlePaymentSucceeded(
     throw new Error(`Event ${event.id} is about no connected account`)
   }
 
-  const intentId = intentIdIn(event.payload)
+  const intentId = objectIdIn(event.payload)
 
   if (intentId === null) {
     throw new Error(`Event ${event.id} names no payment intent`)
@@ -166,7 +154,7 @@ export async function handlePaymentSucceeded(
  * on the account that owns the object.
  */
 async function moveSession(event: StripeEvent, status: AttemptStatus): Promise<void> {
-  const intentId = intentIdIn(event.payload)
+  const intentId = objectIdIn(event.payload)
 
   if (intentId === null) {
     throw new Error(`Event ${event.id} names no payment intent`)
