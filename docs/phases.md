@@ -1254,6 +1254,26 @@ figure is stored as it comes and "more than all of it" is still all of it.
 A zero leaves the order `paid`, which only matters because the number
 arrives from outside.
 
+`charges/retrieve.ts` is the figure's source, and it is a charge rather than
+an intent because only a charge counts refunds — an intent has no
+`amount_refunded` to read. One GET gives both the running total and the
+payment the order is keyed on. § Order Creation's rule is about money and a
+refund is money, so the same reasoning that retrieves an intent retrieves
+this: a `charge.refunded` redelivered an hour later carries the figure as it
+was rather than as it is.
+
+A charge that settled no intent answers `null` rather than failing. It is
+one of the merchant's own, made some other way on an account that is theirs
+to use, and there is no order of ours behind it — the same not-ours case the
+payment handlers already have. The id is read only as a string, since Stripe
+sends one unless the caller asked for the object to be expanded and nothing
+here asks.
+
+Zero refunded is a real answer and a missing figure is not. A refund that was
+itself reversed leaves a charge at zero, which an order can be written from;
+"Stripe did not say" filled in as zero would read as "nothing has come back"
+on a record somebody reconciles against.
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
