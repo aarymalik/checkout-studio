@@ -337,3 +337,185 @@ describe("a write that cannot complete", () => {
     ).rejects.toThrow()
   })
 })
+
+/**
+ * What has been refunded, and what that makes the order.
+ *
+ * The figure arrives from Stripe as a running total, so the properties
+ * worth holding are that setting it twice changes nothing and that two
+ * refunds delivered backwards still leave the larger figure standing.
+ */
+describe("recording a refund", () => {
+  async function anOrder(overrides: Partial<NewOrder> = {}): Promise<string> {
+    const fixture = await aCheckout()
+    const recorded = await orderRepository.record(orderFor(fixture, overrides))
+
+    return recorded.id
+  }
+
+  async function stateOf(id: string): Promise<{ status: string; amountRefunded: number }> {
+    const row = await prisma.order.findUniqueOrThrow({
+      where: { id },
+      select: { status: true, amountRefunded: true },
+    })
+
+    return row
+  }
+
+  it("marks an order partly refunded when some of it comes back", async () => {
+    const id = await anOrder()
+
+    expect(
+      await orderRepository.recordRefund({
+        stripePaymentIntentId: "pi_1",
+        amountRefunded: 2_500,
+      }),
+    ).toBe("recorded")
+
+    expect(await stateOf(id)).toStrictEqual({
+      status: "partially_refunded",
+      amountRefunded: 2_500,
+    })
+  })
+
+  it("marks it refunded when all of it does", async () => {
+    const id = await anOrder()
+
+    await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 10_000 })
+
+    expect(await stateOf(id)).toStrictEqual({ status: "refunded", amountRefunded: 10_000 })
+  })
+
+  it("reads more than the total as refunded, not as something else", async () => {
+    // A merchant refunding by hand from Stripe's dashboard is not bound by
+    // our arithmetic, and more than all of it is still all of it.
+    const id = await anOrder()
+
+    await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 12_000 })
+
+    expect(await stateOf(id)).toStrictEqual({ status: "refunded", amountRefunded: 12_000 })
+  })
+
+  it("leaves an order paid when nothing has come back", async () => {
+    // The figure arrives from outside. A zero would otherwise mark an order
+    // partly refunded for no money.
+    const id = await anOrder()
+
+    await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 0 })
+
+    expect(await stateOf(id)).toStrictEqual({ status: "paid", amountRefunded: 0 })
+  })
+
+  it("accumulates, because Stripe counts the total rather than the refund", async () => {
+    const id = await anOrder()
+
+    await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 2_500 })
+    await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 6_000 })
+
+    expect(await stateOf(id)).toStrictEqual({
+      status: "partially_refunded",
+      amountRefunded: 6_000,
+    })
+  })
+
+  it("records the same delivery twice without complaint", async () => {
+    const id = await anOrder()
+
+    await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 2_500 })
+
+    expect(
+      await orderRepository.recordRefund({
+        stripePaymentIntentId: "pi_1",
+        amountRefunded: 2_500,
+      }),
+    ).toBe("recorded")
+
+    expect(await stateOf(id)).toStrictEqual({
+      status: "partially_refunded",
+      amountRefunded: 2_500,
+    })
+  })
+
+  it("refuses a figure smaller than the one it holds", async () => {
+    /*
+     * Two refunds delivered backwards. Writing the first one's total over
+     * the second's would leave the order claiming less came back than
+     * actually did, and the order they arrive in is not ours to choose.
+     */
+    const id = await anOrder()
+
+    await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 6_000 })
+
+    expect(
+      await orderRepository.recordRefund({
+        stripePaymentIntentId: "pi_1",
+        amountRefunded: 2_500,
+      }),
+    ).toBe("stale")
+
+    expect(await stateOf(id)).toStrictEqual({
+      status: "partially_refunded",
+      amountRefunded: 6_000,
+    })
+  })
+
+  it("will not undo a full refund with a stale partial one", async () => {
+    const id = await anOrder()
+
+    await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 10_000 })
+    await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 4_000 })
+
+    expect(await stateOf(id)).toStrictEqual({ status: "refunded", amountRefunded: 10_000 })
+  })
+
+  it("moves an order out of the pending state the dashboard left it in", async () => {
+    const id = await anOrder()
+    await prisma.order.update({ where: { id }, data: { status: "refund_pending" } })
+
+    await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 10_000 })
+
+    expect(await stateOf(id)).toStrictEqual({ status: "refunded", amountRefunded: 10_000 })
+  })
+
+  it("is unknown when no order was made for the payment", async () => {
+    await anOrder()
+
+    expect(
+      await orderRepository.recordRefund({
+        stripePaymentIntentId: "pi_elsewhere",
+        amountRefunded: 2_500,
+      }),
+    ).toBe("unknown")
+  })
+
+  it("touches only the order for that payment", async () => {
+    const mine = await anOrder()
+    const other = await anOrder({ stripePaymentIntentId: "pi_2" })
+
+    await orderRepository.recordRefund({ stripePaymentIntentId: "pi_2", amountRefunded: 10_000 })
+
+    expect(await stateOf(other)).toStrictEqual({ status: "refunded", amountRefunded: 10_000 })
+    expect(await stateOf(mine)).toStrictEqual({ status: "paid", amountRefunded: 0 })
+  })
+
+  it("leaves what was charged alone", async () => {
+    // The money that came in is a fact about the past. Only what went back
+    // out is news.
+    const id = await anOrder()
+
+    await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 2_500 })
+
+    const row = await prisma.order.findUniqueOrThrow({
+      where: { id },
+      select: { total: true, subtotal: true, tax: true, shipping: true, discount: true },
+    })
+
+    expect(row).toStrictEqual({
+      total: 10_000,
+      subtotal: 8_000,
+      tax: 1_500,
+      shipping: 500,
+      discount: 0,
+    })
+  })
+})
