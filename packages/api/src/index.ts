@@ -19,6 +19,7 @@ export type {
 export { createIntent } from "./services/stripe/intents/create"
 export { retrieveIntent } from "./services/stripe/intents/retrieve"
 export { retrieveCharge } from "./services/stripe/charges/retrieve"
+export { createRefund } from "./services/stripe/refunds/create"
 export { verifyPayment } from "./services/stripe/orders/verify"
 export type {
   ExpectedPayment,
@@ -28,6 +29,11 @@ export type {
 } from "./services/stripe/orders/verify"
 export type { RetrievedIntent } from "./services/stripe/intents/retrieve"
 export type { RetrievedCharge } from "./services/stripe/charges/retrieve"
+export type {
+  CreateRefundInput,
+  CreatedRefund,
+  RefundReason,
+} from "./services/stripe/refunds/create"
 export type { CreateIntentInput, CreatedIntent } from "./services/stripe/intents/create"
 
 export { handleAccountUpdated } from "./services/stripe/webhooks/handlers/account"
