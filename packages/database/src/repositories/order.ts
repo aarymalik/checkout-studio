@@ -1,6 +1,7 @@
 import "server-only"
 
 import { Prisma, prisma } from "../client"
+import type { TenantContext } from "../tenant"
 
 /**
  * The record that a customer paid.
@@ -91,6 +92,37 @@ export interface RefundFacts {
  * unknown — no order was made for this payment.
  */
 export type RefundRecord = "recorded" | "stale" | "unknown"
+
+/**
+ * What a merchant's own refund request needs to know about an order.
+ *
+ * The account comes off the order rather than off the project's current
+ * connection, because it is the account the payment was actually taken on.
+ * A merchant who reconnected a different Stripe account since, or
+ * disconnected entirely, still has refunds to make on what they already
+ * sold, and asking the wrong account would find no such payment.
+ */
+export interface RefundableOrder {
+  id: string
+  /** Which project owns it. The audit entry is written against this. */
+  projectId: string
+  stripePaymentIntentId: string
+  stripeAccountId: string
+  currency: string
+  total: number
+  amountRefunded: number
+  status: OrderStatus
+}
+
+/** Mirrors the schema's `OrderStatus`, which the product layer does not import. */
+export type OrderStatus = "paid" | "refund_pending" | "partially_refunded" | "refunded"
+
+/**
+ * marked — the order now says a refund is on its way.
+ * overtaken — the webhook got there first. Nothing was written, and nothing
+ *   needed to be: the order already says what was refunded.
+ */
+export type RefundMark = "marked" | "overtaken"
 
 /**
  * What a refunded total says an order is now.
@@ -237,5 +269,91 @@ export const orderRepository = {
     })
 
     return moved.count > 0 ? "recorded" : "stale"
+  },
+
+  /**
+   * The order a merchant may refund, or null.
+   *
+   * § Refunds, the two steps before any money moves: "Authorize: Owner or
+   * Administrator on the owning project", then "Verify the order belongs to
+   * this project". A project has exactly one owner in this schema — there
+   * are no roles to check yet — so both steps are the one join below, from
+   * the order through its page to the project's user.
+   *
+   * An order belonging to somebody else reads as one that is not there.
+   * Telling the two apart would let anyone with an order id learn which ids
+   * exist, and the caller has the same thing to do either way.
+   *
+   * A deleted project is excluded. Refunding through a checkout the
+   * merchant has thrown away is not an operation the dashboard offers, and
+   * a merchant who wants their money back out of a deleted project has
+   * Stripe's own dashboard.
+   */
+  async findForRefund(tenant: TenantContext, orderId: string): Promise<RefundableOrder | null> {
+    const order = await prisma.order.findFirst({
+      where: { id: orderId, page: { project: { userId: tenant.userId, deletedAt: null } } },
+      select: {
+        id: true,
+        stripePaymentIntentId: true,
+        stripeAccountId: true,
+        currency: true,
+        total: true,
+        amountRefunded: true,
+        status: true,
+        page: { select: { projectId: true } },
+      },
+    })
+
+    if (order === null) return null
+
+    const { page, ...facts } = order
+
+    return { ...facts, projectId: page.projectId }
+  },
+
+  /**
+   * Says a refund has been asked for and is not settled yet.
+   *
+   * § Refunds puts this after the Stripe call and before the webhook, which
+   * is a window Stripe can beat us through: `charge.refunded` is often
+   * delivered while the `refunds.create` response is still in flight. A
+   * plain write here would then put `refund_pending` over the
+   * `partially_refunded` the webhook had already decided, and nothing would
+   * ever clear it — the event that would have is spent.
+   *
+   * So the figure read before the refund was asked for is the guard. If it
+   * still stands, no webhook has landed and the order is ours to mark. If
+   * it has moved, one has, and the order is already more correct than this
+   * would make it.
+   *
+   * `refunded` is not markable. Nothing is outstanding on it, so a refund
+   * pending against it would be pending forever. The route's own arithmetic
+   * refuses that case first; this is the same answer one statement later,
+   * where a race cannot get between the two.
+   *
+   * An order already pending is, since a merchant may ask for a second
+   * partial refund while the first is still on its way. That write changes
+   * nothing, which is the honest answer: a refund is pending.
+   *
+   * Scoped to the owner again, rather than trusting that the caller used
+   * `findForRefund`. The cost is one join on a write that happens when a
+   * merchant presses a button.
+   */
+  async markRefundPending(
+    tenant: TenantContext,
+    orderId: string,
+    amountRefunded: number,
+  ): Promise<RefundMark> {
+    const marked = await prisma.order.updateMany({
+      where: {
+        id: orderId,
+        page: { project: { userId: tenant.userId, deletedAt: null } },
+        amountRefunded,
+        status: { in: ["paid", "refund_pending", "partially_refunded"] },
+      },
+      data: { status: "refund_pending" },
+    })
+
+    return marked.count > 0 ? "marked" : "overtaken"
   },
 }

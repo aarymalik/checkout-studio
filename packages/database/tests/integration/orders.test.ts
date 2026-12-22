@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest"
 
-import { checkoutSessionRepository, couponRepository, orderRepository } from "../../src"
+import {
+  checkoutSessionRepository,
+  couponRepository,
+  orderRepository,
+  stripeConnectionRepository,
+} from "../../src"
 import type { NewOrder } from "../../src"
 import { pageRepository } from "../../src/repositories/page"
 import { projectRepository } from "../../src/repositories/project"
@@ -23,20 +28,33 @@ const NOW = new Date("2026-06-15T12:00:00.000Z")
 let counter = 0
 
 interface Fixture {
+  userId: string
   projectId: string
   pageId: string
   revisionId: string
   sessionId: string
 }
 
-async function aCheckout(): Promise<Fixture> {
+/**
+ * A checkout to buy through.
+ *
+ * Given a fixture, a second one under the same owner and project. Two
+ * orders one merchant holds is what proves an order id is actually read:
+ * with a fresh tenant each time, a query that ignored the id would still
+ * find the only row there was.
+ */
+async function aCheckout(within?: Fixture): Promise<Fixture> {
   counter += 1
-  const tenant = await createTenant()
-  const project = await projectRepository.create(tenant, {
-    name: "P",
-    slug: `p-${String(Date.now())}-${String(counter)}`,
-  })
-  const scoped = { ...tenant, projectId: project.id }
+  const tenant = within ? { userId: within.userId } : await createTenant()
+  const projectId =
+    within?.projectId ??
+    (
+      await projectRepository.create(tenant, {
+        name: "P",
+        slug: `p-${String(Date.now())}-${String(counter)}`,
+      })
+    ).id
+  const scoped = { ...tenant, projectId }
 
   const page = await pageRepository.create(scoped, {
     title: "Checkout",
@@ -65,7 +83,8 @@ async function aCheckout(): Promise<Fixture> {
   })
 
   return {
-    projectId: project.id,
+    userId: tenant.userId,
+    projectId,
     pageId: page.id,
     revisionId: revision.id,
     sessionId: session.id,
@@ -105,6 +124,19 @@ function orderFor(fixture: Fixture, overrides: Partial<NewOrder> = {}): NewOrder
     ],
     ...overrides,
   }
+}
+
+async function anOrder(fixture: Fixture, overrides: Partial<NewOrder> = {}): Promise<string> {
+  const recorded = await orderRepository.record(orderFor(fixture, overrides))
+
+  return recorded.id
+}
+
+async function stateOf(id: string): Promise<{ status: string; amountRefunded: number }> {
+  return prisma.order.findUniqueOrThrow({
+    where: { id },
+    select: { status: true, amountRefunded: true },
+  })
 }
 
 beforeEach(truncateAll)
@@ -346,24 +378,8 @@ describe("a write that cannot complete", () => {
  * refunds delivered backwards still leave the larger figure standing.
  */
 describe("recording a refund", () => {
-  async function anOrder(overrides: Partial<NewOrder> = {}): Promise<string> {
-    const fixture = await aCheckout()
-    const recorded = await orderRepository.record(orderFor(fixture, overrides))
-
-    return recorded.id
-  }
-
-  async function stateOf(id: string): Promise<{ status: string; amountRefunded: number }> {
-    const row = await prisma.order.findUniqueOrThrow({
-      where: { id },
-      select: { status: true, amountRefunded: true },
-    })
-
-    return row
-  }
-
   it("marks an order partly refunded when some of it comes back", async () => {
-    const id = await anOrder()
+    const id = await anOrder(await aCheckout())
 
     expect(
       await orderRepository.recordRefund({
@@ -379,7 +395,7 @@ describe("recording a refund", () => {
   })
 
   it("marks it refunded when all of it does", async () => {
-    const id = await anOrder()
+    const id = await anOrder(await aCheckout())
 
     await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 10_000 })
 
@@ -389,7 +405,7 @@ describe("recording a refund", () => {
   it("reads more than the total as refunded, not as something else", async () => {
     // A merchant refunding by hand from Stripe's dashboard is not bound by
     // our arithmetic, and more than all of it is still all of it.
-    const id = await anOrder()
+    const id = await anOrder(await aCheckout())
 
     await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 12_000 })
 
@@ -399,7 +415,7 @@ describe("recording a refund", () => {
   it("leaves an order paid when nothing has come back", async () => {
     // The figure arrives from outside. A zero would otherwise mark an order
     // partly refunded for no money.
-    const id = await anOrder()
+    const id = await anOrder(await aCheckout())
 
     await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 0 })
 
@@ -407,7 +423,7 @@ describe("recording a refund", () => {
   })
 
   it("accumulates, because Stripe counts the total rather than the refund", async () => {
-    const id = await anOrder()
+    const id = await anOrder(await aCheckout())
 
     await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 2_500 })
     await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 6_000 })
@@ -419,7 +435,7 @@ describe("recording a refund", () => {
   })
 
   it("records the same delivery twice without complaint", async () => {
-    const id = await anOrder()
+    const id = await anOrder(await aCheckout())
 
     await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 2_500 })
 
@@ -442,7 +458,7 @@ describe("recording a refund", () => {
      * the second's would leave the order claiming less came back than
      * actually did, and the order they arrive in is not ours to choose.
      */
-    const id = await anOrder()
+    const id = await anOrder(await aCheckout())
 
     await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 6_000 })
 
@@ -460,7 +476,7 @@ describe("recording a refund", () => {
   })
 
   it("will not undo a full refund with a stale partial one", async () => {
-    const id = await anOrder()
+    const id = await anOrder(await aCheckout())
 
     await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 10_000 })
     await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 4_000 })
@@ -469,7 +485,7 @@ describe("recording a refund", () => {
   })
 
   it("moves an order out of the pending state the dashboard left it in", async () => {
-    const id = await anOrder()
+    const id = await anOrder(await aCheckout())
     await prisma.order.update({ where: { id }, data: { status: "refund_pending" } })
 
     await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 10_000 })
@@ -478,7 +494,7 @@ describe("recording a refund", () => {
   })
 
   it("is unknown when no order was made for the payment", async () => {
-    await anOrder()
+    await anOrder(await aCheckout())
 
     expect(
       await orderRepository.recordRefund({
@@ -489,8 +505,8 @@ describe("recording a refund", () => {
   })
 
   it("touches only the order for that payment", async () => {
-    const mine = await anOrder()
-    const other = await anOrder({ stripePaymentIntentId: "pi_2" })
+    const mine = await anOrder(await aCheckout())
+    const other = await anOrder(await aCheckout(), { stripePaymentIntentId: "pi_2" })
 
     await orderRepository.recordRefund({ stripePaymentIntentId: "pi_2", amountRefunded: 10_000 })
 
@@ -501,7 +517,7 @@ describe("recording a refund", () => {
   it("leaves what was charged alone", async () => {
     // The money that came in is a fact about the past. Only what went back
     // out is news.
-    const id = await anOrder()
+    const id = await anOrder(await aCheckout())
 
     await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 2_500 })
 
@@ -517,5 +533,211 @@ describe("recording a refund", () => {
       shipping: 500,
       discount: 0,
     })
+  })
+})
+
+/**
+ * The two steps § Refunds takes before any money moves, and the one it
+ * takes after.
+ *
+ * Reading is where authorization happens: a project has one owner in this
+ * schema, so "Owner or Administrator on the owning project" and "verify the
+ * order belongs to this project" are the same join, and somebody else's
+ * order has to read as no order at all.
+ *
+ * Marking is where a race lives. Stripe often delivers `charge.refunded`
+ * before the `refunds.create` response has been read, and a pending flag
+ * written over a settled status would never clear.
+ */
+describe("the order a merchant may refund", () => {
+  it("answers with everything a refund is asked with", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    expect(await orderRepository.findForRefund({ userId: fixture.userId }, id)).toStrictEqual({
+      id,
+      projectId: fixture.projectId,
+      stripePaymentIntentId: "pi_1",
+      stripeAccountId: "acct_merchant",
+      currency: "GBP",
+      total: 10_000,
+      amountRefunded: 0,
+      status: "paid",
+    })
+  })
+
+  it("names the account the payment was taken on, not the one connected now", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    await stripeConnectionRepository.connect(
+      { userId: fixture.userId, projectId: fixture.projectId },
+      {
+        stripeAccountId: "acct_moved_to",
+        chargesEnabled: true,
+        payoutsEnabled: true,
+        detailsSubmitted: true,
+        defaultCurrency: "gbp",
+        country: "GB",
+        capabilities: {},
+        requirements: {},
+      },
+      NOW,
+    )
+
+    const found = await orderRepository.findForRefund({ userId: fixture.userId }, id)
+
+    expect(found?.stripeAccountId).toBe("acct_merchant")
+  })
+
+  it("reports what has already come back", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    await orderRepository.recordRefund({
+      stripePaymentIntentId: "pi_1",
+      amountRefunded: 2_500,
+    })
+
+    const found = await orderRepository.findForRefund({ userId: fixture.userId }, id)
+
+    expect(found?.amountRefunded).toBe(2_500)
+    expect(found?.status).toBe("partially_refunded")
+  })
+
+  it("is nothing when the order is another merchant's", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+    const other = await createTenant()
+
+    expect(await orderRepository.findForRefund(other, id)).toBeNull()
+  })
+
+  it("is nothing when there is no such order", async () => {
+    const fixture = await aCheckout()
+    await anOrder(fixture)
+
+    expect(
+      await orderRepository.findForRefund({ userId: fixture.userId }, "order_not_here"),
+    ).toBeNull()
+  })
+
+  it("is nothing once the project is thrown away", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    await prisma.project.update({
+      where: { id: fixture.projectId },
+      data: { deletedAt: NOW },
+    })
+
+    expect(await orderRepository.findForRefund({ userId: fixture.userId }, id)).toBeNull()
+  })
+
+  it("marks a paid order pending", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    expect(await orderRepository.markRefundPending({ userId: fixture.userId }, id, 0)).toBe(
+      "marked",
+    )
+    expect(await stateOf(id)).toStrictEqual({ status: "refund_pending", amountRefunded: 0 })
+  })
+
+  it("marks a partly refunded order pending again", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 2_500 })
+
+    expect(await orderRepository.markRefundPending({ userId: fixture.userId }, id, 2_500)).toBe(
+      "marked",
+    )
+    expect(await stateOf(id)).toStrictEqual({
+      status: "refund_pending",
+      amountRefunded: 2_500,
+    })
+  })
+
+  it("leaves an order that is already pending pending", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    await orderRepository.markRefundPending({ userId: fixture.userId }, id, 0)
+
+    expect(await orderRepository.markRefundPending({ userId: fixture.userId }, id, 0)).toBe(
+      "marked",
+    )
+    expect(await stateOf(id)).toStrictEqual({ status: "refund_pending", amountRefunded: 0 })
+  })
+
+  it("stands aside when the webhook got there first", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    // What the route read before it asked Stripe for 2,500 back.
+    const seen = 0
+
+    await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 2_500 })
+
+    expect(await orderRepository.markRefundPending({ userId: fixture.userId }, id, seen)).toBe(
+      "overtaken",
+    )
+    expect(await stateOf(id)).toStrictEqual({
+      status: "partially_refunded",
+      amountRefunded: 2_500,
+    })
+  })
+
+  it("will not make a fully refunded order pending", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 10_000 })
+
+    expect(await orderRepository.markRefundPending({ userId: fixture.userId }, id, 10_000)).toBe(
+      "overtaken",
+    )
+    expect(await stateOf(id)).toStrictEqual({ status: "refunded", amountRefunded: 10_000 })
+  })
+
+  it("marks nothing for another merchant", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+    const other = await createTenant()
+
+    expect(await orderRepository.markRefundPending(other, id, 0)).toBe("overtaken")
+    expect(await stateOf(id)).toStrictEqual({ status: "paid", amountRefunded: 0 })
+  })
+
+  it("marks nothing for an order that is not there", async () => {
+    const fixture = await aCheckout()
+    await anOrder(fixture)
+
+    expect(
+      await orderRepository.markRefundPending({ userId: fixture.userId }, "order_not_here", 0),
+    ).toBe("overtaken")
+  })
+
+  it("marks nothing once the project is thrown away", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    await prisma.project.update({ where: { id: fixture.projectId }, data: { deletedAt: NOW } })
+
+    expect(await orderRepository.markRefundPending({ userId: fixture.userId }, id, 0)).toBe(
+      "overtaken",
+    )
+    expect(await stateOf(id)).toStrictEqual({ status: "paid", amountRefunded: 0 })
+  })
+
+  it("touches only the order it was given", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+    const other = await anOrder(await aCheckout(fixture), { stripePaymentIntentId: "pi_2" })
+
+    await orderRepository.markRefundPending({ userId: fixture.userId }, id, 0)
+
+    expect(await stateOf(other)).toStrictEqual({ status: "paid", amountRefunded: 0 })
   })
 })

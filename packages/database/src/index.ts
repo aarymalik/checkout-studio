@@ -29,8 +29,11 @@ export { orderRepository } from "./repositories/order"
 export type {
   NewOrder,
   NewOrderItem,
+  OrderStatus,
   RecordedOrder,
+  RefundableOrder,
   RefundFacts,
+  RefundMark,
   RefundRecord,
 } from "./repositories/order"
 

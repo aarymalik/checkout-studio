@@ -494,6 +494,10 @@ Fields:
 
 `refund_pending` is written when our dashboard asks Stripe for a refund, and left by the webhook that confirms it. A refund a merchant makes from Stripe's own dashboard never passes through that state, because it never touches our API.
 
+Writing it is guarded on `amountRefunded`. Stripe often delivers `charge.refunded` before the `refunds.create` response has been read, so the figure the dashboard saw before it asked is compared against the row: unchanged means no webhook has landed and the order is ours to mark; moved means one has, and `refund_pending` would be written over a settled status with no event left to clear it. A `refunded` order is never marked, since nothing is outstanding to be pending.
+
+A refund is read and marked under the owner's scope, joined from the order through its page to the project's user. [stripe-integration.md](./stripe-integration.md) § Refunds asks for "Owner or Administrator on the owning project" and then for the order to belong to that project; a project has exactly one owner in this schema and no roles yet, so both are that one join, and another merchant's order reads as no order at all. The account a refund is asked against comes off the order, not off the project's current connection — it is the account the money was actually taken on, and a merchant who has since reconnected elsewhere still has refunds to make on what they already sold.
+
 `revisionId` records exactly which published revision the customer saw. Dispute evidence depends on it, so a revision referenced by an order is never pruned.
 
 `ip`, `userAgent`, and `formData` are dispute evidence. They are part of the financial record and follow its retention, not the 7-day telemetry retention in [observability.md](./observability.md).
