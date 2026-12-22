@@ -1292,6 +1292,28 @@ payload: everything else is retrieved, and an identifier is the one thing a
 photograph cannot get wrong, since it is used as a key against our own
 columns where a wrong one finds nothing rather than writing something.
 
+`refunds/create.ts` is the other direction, and the one step of § Refunds
+that talks to Stripe. It asks against the payment rather than the charge,
+because the payment is what an order is keyed on and the charge is
+something we never stored. It asks on the merchant's account, because
+"refunds come from the merchant's balance" is that header and nothing else.
+
+The idempotency key is the caller's, which is the one place this departs
+from `intents/create.ts`. A quote is one-to-one with a priced cart, so it
+keys an intent for free; two partial refunds of the same amount on the same
+order are both legitimate, so nothing about a refund says whether a second
+request is a retry or a second refund. Only the caller knows.
+
+A missing amount is not an amount of zero. Stripe reads the first as
+everything still outstanding and the second as a refund of nothing, so the
+field is absent rather than filled in — which is why the amount is spread
+in conditionally rather than defaulted.
+
+And a refusal after a 200 does not mean nothing happened. Stripe creating
+the refund is what moves the money, not us reading the answer, so the one
+unparseable-success case says so in its message. § Reconciliation is what
+catches it: "Refund not reflected → warning, auto-correct."
+
 Two paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
 that way; one route that was would be a convention nobody else follows. And
