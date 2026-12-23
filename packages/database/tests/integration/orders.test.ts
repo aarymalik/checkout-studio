@@ -139,6 +139,15 @@ async function stateOf(id: string): Promise<{ status: string; amountRefunded: nu
   })
 }
 
+async function disputeOf(id: string): Promise<string> {
+  const order = await prisma.order.findUniqueOrThrow({
+    where: { id },
+    select: { disputeStatus: true },
+  })
+
+  return order.disputeStatus
+}
+
 beforeEach(truncateAll)
 
 describe("recording an order", () => {
@@ -739,5 +748,191 @@ describe("the order a merchant may refund", () => {
     await orderRepository.markRefundPending({ userId: fixture.userId }, id, 0)
 
     expect(await stateOf(other)).toStrictEqual({ status: "paid", amountRefunded: 0 })
+  })
+})
+
+describe("the dispute on an order", () => {
+  it("flags it open when one is raised", async () => {
+    const id = await anOrder(await aCheckout())
+
+    expect(
+      await orderRepository.recordDispute({
+        stripePaymentIntentId: "pi_1",
+        disputeStatus: "open",
+      }),
+    ).toBe("recorded")
+
+    expect(await disputeOf(id)).toBe("open")
+  })
+
+  it("records it won when the dispute closes that way", async () => {
+    const id = await anOrder(await aCheckout())
+
+    await orderRepository.recordDispute({ stripePaymentIntentId: "pi_1", disputeStatus: "open" })
+
+    expect(
+      await orderRepository.recordDispute({
+        stripePaymentIntentId: "pi_1",
+        disputeStatus: "won",
+      }),
+    ).toBe("recorded")
+
+    expect(await disputeOf(id)).toBe("won")
+  })
+
+  it("records it lost when it closes the other way", async () => {
+    const id = await anOrder(await aCheckout())
+
+    await orderRepository.recordDispute({ stripePaymentIntentId: "pi_1", disputeStatus: "open" })
+    await orderRepository.recordDispute({ stripePaymentIntentId: "pi_1", disputeStatus: "lost" })
+
+    expect(await disputeOf(id)).toBe("lost")
+  })
+
+  it("leaves no dispute behind when an inquiry closes without becoming one", async () => {
+    // Stripe opens an inquiry through the same event a dispute arrives by.
+    // One that closes with nothing behind it leaves the order undisputed,
+    // which is neither won nor lost.
+    const id = await anOrder(await aCheckout())
+
+    await orderRepository.recordDispute({ stripePaymentIntentId: "pi_1", disputeStatus: "open" })
+
+    expect(
+      await orderRepository.recordDispute({
+        stripePaymentIntentId: "pi_1",
+        disputeStatus: "none",
+      }),
+    ).toBe("recorded")
+
+    expect(await disputeOf(id)).toBe("none")
+  })
+
+  it("flags an order whose inquiry closed and whose dispute then arrived", async () => {
+    const id = await anOrder(await aCheckout())
+
+    await orderRepository.recordDispute({ stripePaymentIntentId: "pi_1", disputeStatus: "open" })
+    await orderRepository.recordDispute({ stripePaymentIntentId: "pi_1", disputeStatus: "none" })
+
+    expect(
+      await orderRepository.recordDispute({
+        stripePaymentIntentId: "pi_1",
+        disputeStatus: "open",
+      }),
+    ).toBe("recorded")
+
+    expect(await disputeOf(id)).toBe("open")
+  })
+
+  it("writes the same thing twice without calling it a conflict", async () => {
+    // A redelivered event. It sets the values it already set, and refusing
+    // it would make a duplicate look like a race.
+    const id = await anOrder(await aCheckout())
+
+    await orderRepository.recordDispute({ stripePaymentIntentId: "pi_1", disputeStatus: "open" })
+
+    expect(
+      await orderRepository.recordDispute({
+        stripePaymentIntentId: "pi_1",
+        disputeStatus: "open",
+      }),
+    ).toBe("recorded")
+
+    expect(await disputeOf(id)).toBe("open")
+  })
+
+  it("will not reopen a dispute that was won", async () => {
+    // A `created` redelivered after the dispute closed. The handler reads
+    // the dispute's state rather than the event's name, so this is the
+    // narrower case of two deliveries racing — and the row stays settled.
+    const id = await anOrder(await aCheckout())
+
+    await orderRepository.recordDispute({ stripePaymentIntentId: "pi_1", disputeStatus: "won" })
+
+    expect(
+      await orderRepository.recordDispute({
+        stripePaymentIntentId: "pi_1",
+        disputeStatus: "open",
+      }),
+    ).toBe("stale")
+
+    expect(await disputeOf(id)).toBe("won")
+  })
+
+  it("will not reopen one that was lost", async () => {
+    const id = await anOrder(await aCheckout())
+
+    await orderRepository.recordDispute({ stripePaymentIntentId: "pi_1", disputeStatus: "lost" })
+
+    expect(
+      await orderRepository.recordDispute({
+        stripePaymentIntentId: "pi_1",
+        disputeStatus: "open",
+      }),
+    ).toBe("stale")
+
+    expect(await disputeOf(id)).toBe("lost")
+  })
+
+  it("will not clear one that was settled", async () => {
+    const id = await anOrder(await aCheckout())
+
+    await orderRepository.recordDispute({ stripePaymentIntentId: "pi_1", disputeStatus: "lost" })
+
+    expect(
+      await orderRepository.recordDispute({
+        stripePaymentIntentId: "pi_1",
+        disputeStatus: "none",
+      }),
+    ).toBe("stale")
+
+    expect(await disputeOf(id)).toBe("lost")
+  })
+
+  it("lets one settled outcome correct another", async () => {
+    // A lost dispute that is later won on appeal closes a second time.
+    const id = await anOrder(await aCheckout())
+
+    await orderRepository.recordDispute({ stripePaymentIntentId: "pi_1", disputeStatus: "lost" })
+
+    expect(
+      await orderRepository.recordDispute({
+        stripePaymentIntentId: "pi_1",
+        disputeStatus: "won",
+      }),
+    ).toBe("recorded")
+
+    expect(await disputeOf(id)).toBe("won")
+  })
+
+  it("says nothing is known about a payment that has no order", async () => {
+    await anOrder(await aCheckout())
+
+    expect(
+      await orderRepository.recordDispute({
+        stripePaymentIntentId: "pi_somebody_else",
+        disputeStatus: "open",
+      }),
+    ).toBe("unknown")
+  })
+
+  it("touches only the order the payment names", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+    const other = await anOrder(await aCheckout(fixture), { stripePaymentIntentId: "pi_2" })
+
+    await orderRepository.recordDispute({ stripePaymentIntentId: "pi_1", disputeStatus: "open" })
+
+    expect(await disputeOf(id)).toBe("open")
+    expect(await disputeOf(other)).toBe("none")
+  })
+
+  it("leaves the money alone", async () => {
+    // A dispute is not a refund. The two statuses move independently, and a
+    // disputed order has had nothing returned.
+    const id = await anOrder(await aCheckout())
+
+    await orderRepository.recordDispute({ stripePaymentIntentId: "pi_1", disputeStatus: "open" })
+
+    expect(await stateOf(id)).toStrictEqual({ status: "paid", amountRefunded: 0 })
   })
 })
