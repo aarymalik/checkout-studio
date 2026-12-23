@@ -1314,11 +1314,77 @@ the refund is what moves the money, not us reading the answer, so the one
 unparseable-success case says so in its message. § Reconciliation is what
 catches it: "Refund not reflected → warning, auto-correct."
 
-Two paths differ from the spec on purpose. stripe-integration.md writes
-`/api/v1/stripe/connect/…`, and nothing else in the Studio is versioned
-that way; one route that was would be a convention nobody else follows. And
-the route sits under the project, like domains, because a connection
-belongs to one and the path is what says which.
+`findForRefund` and `markRefundPending` are the two database steps either
+side of that call, and the first is where authorization happens. § Refunds
+asks for "Owner or Administrator on the owning project" and then for the
+order to be verified against that project; a project has exactly one owner
+in this schema and no roles yet, so both are one join from the order through
+its page to the project's user. There is no project id in the path to
+compare against and there does not need to be — the join is the comparison.
+Another merchant's order reads as no order at all, because telling the two
+apart would let anyone holding an id learn which ids exist.
+
+The account a refund is asked against comes off the order rather than off
+the project's current connection. It is where the money actually came in,
+and a merchant who has since reconnected a different Stripe account still
+has refunds to make on what they already sold.
+
+`markRefundPending` is guarded on the figure read before Stripe was asked,
+because § Refunds puts the mark after the call and `charge.refunded` is
+often delivered while the response is still in flight. A plain write there
+would put `refund_pending` over the `partially_refunded` a webhook had
+already decided, and nothing would ever clear it — the event that would
+have is spent. Unchanged means no webhook has landed; moved means one has,
+and the order is already more correct than marking would make it. That
+outcome is reported rather than raised, since nothing went wrong.
+
+`services/orders/refund.ts` runs the whole of § Refunds less the webhook,
+and makes the one decision `refunds/create.ts` deliberately left open. The
+idempotency key is derived — from the order, what had already come back
+when we looked, and what is being asked for now — rather than asked for.
+A double-clicked button, a browser retry and a request repeated through a
+proxy all carry the same key and refund once; a genuine second refund of
+the same amount gets a different key as soon as the first one's webhook
+moves `amountRefunded`, which is seconds. What it costs is that two
+identical partial refunds asked for before the first settles collapse into
+one, and a merchant who meant both has to wait — a far better failure than
+refunding twice on a double-click. Minting a key per press in the browser
+would avoid even that, and can arrive later as one more field on the
+request without this moving.
+
+"Over-refunding is impossible; the sum is validated server-side" is the
+subtraction in that service, and it is not the only validation: two requests
+racing each other both read the same outstanding figure and both pass, and
+Stripe refuses the second under a lock we do not hold. Ours is what gives a
+merchant a sentence they can act on instead of a Stripe error code.
+
+The audit entry is the one step that may fail without the request failing.
+Stripe has already moved the money by the time it runs, and answering with a
+500 for a refund that happened would have the merchant press the button
+again — so it is caught and logged at `error`. It is logged rather than
+repaired because the audit log is append-only at the database and a missed
+entry cannot be written afterwards. `auditRepository.record` does not do
+this itself: `packages/database` has no logger, and a failure nobody can
+see is worse than one the caller handles.
+
+`REFUND_REFUSED` is the one catalog entry that branches, because one
+upstream status answers the only question that matters about a refusal.
+Stripe saying 4xx means the request was wrong in a way the merchant can see
+— "this charge has already been refunded", "this charge is disputed" — and
+its own sentence is better than anything we could write, because it is about
+this order. Stripe saying 5xx is nobody's fault and worth trying again, so
+it becomes a 502 with a sentence of ours. A caller deriving that itself
+would be every caller deriving it. **Step 17 is done.**
+
+Three paths differ from the spec on purpose. stripe-integration.md writes
+`/api/v1/stripe/connect/…` and `/api/v1/orders/{id}/refund`, and nothing
+else in the Studio is versioned that way; one route that was would be a
+convention nobody else follows. The Connect route sits under the project,
+like domains, because a connection belongs to one and the path is what says
+which. The refund route sits under the order, because an order id is the
+only thing the dashboard has when a merchant presses the button and the
+project is reached from it — a project id in the path would be a second
+claim to check against the first rather than a fact anything needs.
 
 `services/stripe/client.ts` is where this project first talks to Stripe, and
 `connect/exchange.ts` trades a code for an account and asks what it can do.
