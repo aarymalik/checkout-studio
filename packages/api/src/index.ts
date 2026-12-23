@@ -19,6 +19,7 @@ export type {
 export { createIntent } from "./services/stripe/intents/create"
 export { retrieveIntent } from "./services/stripe/intents/retrieve"
 export { retrieveCharge } from "./services/stripe/charges/retrieve"
+export { retrieveDispute } from "./services/stripe/disputes/retrieve"
 export { createRefund } from "./services/stripe/refunds/create"
 export { verifyPayment } from "./services/stripe/orders/verify"
 export { refundOrder } from "./services/orders/refund"
@@ -30,6 +31,7 @@ export type {
 } from "./services/stripe/orders/verify"
 export type { RetrievedIntent } from "./services/stripe/intents/retrieve"
 export type { RetrievedCharge } from "./services/stripe/charges/retrieve"
+export type { RetrievedDispute } from "./services/stripe/disputes/retrieve"
 export type { RefundOptions, RefundOutcome, RefundRequest } from "./services/orders/refund"
 export type {
   CreateRefundInput,
