@@ -29,8 +29,13 @@ export const auditRepository = {
   /**
    * Records an action.
    *
-   * Never throws into the caller's path: an audit write that fails must not
-   * fail the operation it was recording. It is reported instead.
+   * This throws if the write fails, and callers for whom that must not fail
+   * the operation being recorded catch it themselves. That is where the
+   * handling belongs rather than here: a failed audit write has to be
+   * reported somewhere a person will see it, and this package has no
+   * logger — see packages/config/layers.js. `refundOrder` is the case, and
+   * the reason is that Stripe has already moved the money by the time the
+   * entry is written.
    */
   async record(tenant: TenantContext, entry: AuditEntry): Promise<void> {
     await prisma.auditLog.create({

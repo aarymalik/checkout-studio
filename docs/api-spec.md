@@ -774,9 +774,20 @@ POST
 
 ```
 /orders/{id}/refund
+   { amount?: number, reason?: "duplicate" | "fraudulent" | "requested_by_customer" }
 ```
 
-Uses Stripe.
+Uses Stripe. Served at `/api/orders/{id}/refund` — see the note on versioning in [phases.md](./phases.md).
+
+`amount` is minor units and must be a whole positive number; left out, everything still outstanding comes back. More than `total − amountRefunded` is refused on the `amount` field, carrying the figure that is left.
+
+Answers `{ refund: { id, amount, status }, marked }`. `status` is Stripe's own (`pending`, `succeeded`, `failed`, `canceled`), and `amount` is what Stripe is actually sending rather than what was asked for. `marked` is false when `charge.refunded` arrived before the answer did, so the order already says what came back; it is not a failure.
+
+The order's status is **not** set by this response. It is marked `refund_pending`, and the webhook decides `partially_refunded` or `refunded` — see [stripe-integration.md](./stripe-integration.md) § Refunds.
+
+Only the owner of the project the order belongs to may call it. Anyone else gets the same 404 as a caller naming an order that does not exist.
+
+Refused by Stripe → `REFUND_REFUSED`: 422 carrying Stripe's own sentence when Stripe refused the request, 502 when Stripe itself could not be reached.
 
 ---
 
