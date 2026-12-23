@@ -1400,6 +1400,26 @@ has something to explain rather than in front of every write, which is the
 one place this differs from `recordRefund`, where the total had to be read
 before the status could be derived.
 
+`retrieveDispute` is what makes that contract true. It is the same shape as
+`charges/retrieve.ts` and exists for the same reason § Order Creation gives
+for retrieving an intent's amount, applied to the one object whose state
+moves while nobody is looking: a dispute sits between two events for however
+long a merchant takes to answer, so a `created` redelivered afterwards
+carries `needs_response` for a dispute that is lost. Asking Stripe each time
+means every delivery of either event gets the same current answer, and the
+handler never has to know which event it is holding.
+
+It passes Stripe's own word for the status through rather than mapping it,
+exactly as `intents/retrieve.ts` does. Seven of Stripe's statuses map onto
+four of an order's, and which is which is about our schema rather than about
+this request, so it belongs with the handler that writes the order. Nothing
+is defaulted: a 200 that names no status is refused as a 502 rather than
+filled in, because there is no value that safely stands for "Stripe did not
+say" on a financial record. One GET gives the payment as well as the status,
+which is what an order is keyed on, and a dispute against a charge with no
+intent behind it reports no payment — one of the merchant's own, taken some
+other way on an account that is theirs to use.
+
 Three paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…` and `/api/v1/orders/{id}/refund`, and nothing
 else in the Studio is versioned that way; one route that was would be a
