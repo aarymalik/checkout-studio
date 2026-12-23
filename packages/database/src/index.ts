@@ -27,6 +27,9 @@ export type { ReceivedWebhook, WebhookSource } from "./repositories/webhookEvent
 
 export { orderRepository } from "./repositories/order"
 export type {
+  DisputeFacts,
+  DisputeRecord,
+  DisputeStatus,
   NewOrder,
   NewOrderItem,
   OrderStatus,

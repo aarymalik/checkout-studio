@@ -93,6 +93,34 @@ export interface RefundFacts {
  */
 export type RefundRecord = "recorded" | "stale" | "unknown"
 
+/** What Stripe says a dispute on one payment now is. */
+export interface DisputeFacts {
+  stripePaymentIntentId: string
+  /**
+   * The state the dispute is in, not the event that arrived.
+   *
+   * The caller retrieves the dispute from Stripe rather than reading the
+   * delivered payload, so a `charge.dispute.created` redelivered an hour
+   * after the dispute was lost carries `lost` here. A handler keyed on the
+   * event type instead would write `open` over a settled order with no
+   * event left to clear it.
+   */
+  disputeStatus: DisputeStatus
+}
+
+/** Mirrors the schema's `DisputeStatus`, which the product layer does not import. */
+export type DisputeStatus = "none" | "open" | "won" | "lost"
+
+/**
+ * recorded — the order now says what the dispute is.
+ * stale — the dispute is settled, and this would unsettle it.
+ * unknown — no order was made for this payment.
+ */
+export type DisputeRecord = "recorded" | "stale" | "unknown"
+
+/** Where a dispute stops. Nothing moves an order back out of one of these. */
+const SETTLED: readonly DisputeStatus[] = ["won", "lost"]
+
 /**
  * What a merchant's own refund request needs to know about an order.
  *
@@ -269,6 +297,62 @@ export const orderRepository = {
     })
 
     return moved.count > 0 ? "recorded" : "stale"
+  },
+
+  /**
+   * Records what a dispute on a payment has become.
+   *
+   * docs/stripe-integration.md § Disputes: `charge.dispute.created` flags
+   * the order and `charge.dispute.closed` records the outcome. Both arrive
+   * here as the state the dispute is in rather than as the event that
+   * happened, which is what makes redelivery and out-of-order delivery
+   * harmless — see `DisputeFacts.disputeStatus`.
+   *
+   * ## `none` is a real outcome
+   *
+   * An inquiry — Stripe's `warning_needs_response` — opens and closes
+   * through these same two events, and one that closes with no dispute
+   * behind it leaves the order undisputed rather than won. An order holds
+   * one status, so the absence of a dispute has to be writable.
+   *
+   * ## A settled dispute is not reopened
+   *
+   * The guard is in the `WHERE`, so two deliveries racing lose it in the
+   * database rather than in a read one of them has already invalidated.
+   *
+   * It costs the one case a single column cannot represent: a second
+   * dispute raised after a first was settled leaves the row showing the
+   * first one's outcome. That is the better way to be wrong. The merchant
+   * still hears about it, because the handler alerts on the event rather
+   * than on the column, and § Reconciliation is what corrects the row —
+   * whereas a rule that let `open` win would let one late redelivery flag
+   * every settled order in the account.
+   */
+  async recordDispute(facts: DisputeFacts): Promise<DisputeRecord> {
+    const moved = await prisma.order.updateMany({
+      where: {
+        stripePaymentIntentId: facts.stripePaymentIntentId,
+        ...(SETTLED.includes(facts.disputeStatus)
+          ? {}
+          : { disputeStatus: { notIn: [...SETTLED] } }),
+      },
+      data: { disputeStatus: facts.disputeStatus },
+    })
+
+    if (moved.count > 0) return "recorded"
+
+    /*
+     * Nothing was written, which is two different things: a payment we
+     * never recorded an order for, and an order whose dispute is settled.
+     * Unlike `recordRefund` this needs no read to do the write, so the
+     * second statement sits on the path that has something to explain
+     * rather than in front of every write.
+     */
+    const found = await prisma.order.count({
+      where: { stripePaymentIntentId: facts.stripePaymentIntentId },
+    })
+
+    return found > 0 ? "stale" : "unknown"
   },
 
   /**

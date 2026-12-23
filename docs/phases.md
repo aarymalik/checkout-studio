@@ -1376,6 +1376,30 @@ this order. Stripe saying 5xx is nobody's fault and worth trying again, so
 it becomes a 502 with a sentence of ours. A caller deriving that itself
 would be every caller deriving it. **Step 17 is done.**
 
+Step 18 starts where step 17 did, at the write. § Disputes has two events
+either side of everything a merchant actually does — `charge.dispute.created`
+flags the order, the merchant answers in Stripe's own dashboard, and
+`charge.dispute.closed` records how it went — so `orderRepository.recordDispute`
+is the whole of our side of it, and it is first.
+
+It takes the state the dispute is in rather than the event that arrived. The
+handler retrieves the dispute before calling, as every other handler
+retrieves the object it was told about, which is what makes redelivery and
+out-of-order delivery harmless here without any of the arithmetic
+`recordRefund` needed: a `created` redelivered an hour late reads a dispute
+that has since been lost and writes `lost`. `none` is an outcome because an
+inquiry travels by the same two events, and one that closes with no dispute
+behind it leaves the order undisputed.
+
+The one guard is that a settled dispute is not reopened, written into the
+`WHERE` so a race is lost in the database. docs/database.md § Order records
+what that costs and why the opposite rule is worse. `stale` is the answer
+when it bites and `unknown` when no order was made for the payment, which
+takes the only second statement in the method — and it sits on the path that
+has something to explain rather than in front of every write, which is the
+one place this differs from `recordRefund`, where the total had to be read
+before the status could be derived.
+
 Three paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…` and `/api/v1/orders/{id}/refund`, and nothing
 else in the Studio is versioned that way; one route that was would be a
