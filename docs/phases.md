@@ -1484,10 +1484,28 @@ A checkout that collects no fields leaves the column SQL null rather than a
 JSON null. The two read the same from TypeScript and differently from
 Postgres, and "nothing was asked" is not "they answered nothing".
 
-What writes it is the next piece: the intent request carrying the fields and
-checking them against the page's own published document, by the same rules
-the submissions route applies. Until that lands the column is reachable only
-from the repository.
+The intent request carries them, and the route checks them against the
+page's own published document with the forms plugin's own `checkSubmission`
+— the same function the submissions route calls, so "the server never trusts
+client validation" stays a second run of the same rules rather than a second
+set of them. Which fields existed, which were required and which were
+conditional all come from the document; the body gets no say. Anything the
+document does not ask for is dropped rather than refused, because a stale tab
+sending a field the merchant has since removed should not cost an order.
+
+The check sits after the quote is settled and before both the coupon hold
+and Stripe, so a refusal leaves no hold standing and charges nobody, and the
+store happens before the intent rather than after it — a crash in between
+would lose the evidence for a payment that did happen. A refusal answers 422
+with the field names and their messages, the same shape the submissions
+route uses. Only the names are logged: docs/security.md keeps field content
+out of the logs, and an address in a log line would outlive the retention the
+financial record gives it.
+
+One test stub had to be replaced to get here. `resolveRevisionToPrice` was
+mocked as `{ settings: {} }`, which is not a `CheckoutSchema` and passed
+only because nothing in the route had ever walked the document. The field
+check walks it, so the stub is now a real empty document.
 
 What remains of step 18 after that is presenting the package to the merchant
 and the notification — the handler alerting on the event is what the

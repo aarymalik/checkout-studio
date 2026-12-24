@@ -1,4 +1,6 @@
 import type * as ApiModule from "@checkout-studio/api"
+import { createDocument } from "@checkout-studio/schema"
+import type { CheckoutSchema, Node } from "@checkout-studio/schema"
 import type * as CacheModule from "@checkout-studio/cache"
 import type * as ObservabilityModule from "@checkout-studio/observability"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -19,6 +21,7 @@ const {
   resolveRevisionToPrice,
   findSession,
   recordIntent,
+  recordFields,
   findConnection,
   findForQuote,
   hold,
@@ -32,6 +35,7 @@ const {
   resolveRevisionToPrice: vi.fn(),
   findSession: vi.fn(),
   recordIntent: vi.fn(),
+  recordFields: vi.fn(),
   findConnection: vi.fn(),
   findForQuote: vi.fn(),
   hold: vi.fn(),
@@ -49,7 +53,7 @@ vi.mock("@checkout-studio/cache", async (importOriginal) => {
 })
 
 vi.mock("@checkout-studio/database", () => ({
-  checkoutSessionRepository: { find: findSession, recordIntent },
+  checkoutSessionRepository: { find: findSession, recordIntent, recordFields },
   couponRepository: { findForQuote, hold },
   stripeConnectionRepository: { findForCheckout: findConnection },
 }))
@@ -76,6 +80,67 @@ const { POST } = await import("./route")
 
 const QUOTE = { quoteId: "qt_1", total: 10_000, currency: "GBP", signature: "sig" }
 
+/**
+ * A checkout that asks the customer for something.
+ *
+ * Built rather than stubbed, and `checkSubmission` is not mocked, so these
+ * run the forms plugin's real rules over a real document — which is the
+ * point: the route's job is to apply the page's own rules rather than a
+ * second set of its own.
+ */
+function documentAsking(
+  fields: readonly { id: string; props: Record<string, unknown> }[],
+): CheckoutSchema {
+  const base = createDocument({
+    projectId: "prj_t",
+    pageId: "pag_t",
+    themeId: "theme_default",
+    random: () => 0.5,
+  })
+  const root = base.nodes[base.root] as Node
+  const nodes: Record<string, Node> = { ...base.nodes }
+
+  for (const field of fields) {
+    nodes[field.id] = {
+      id: field.id,
+      type: "core.input",
+      parentId: base.root,
+      children: [],
+      props: field.props,
+      styles: {},
+      visibility: { hidden: false },
+      animations: [],
+      metadata: {},
+    } as unknown as Node
+  }
+
+  return {
+    ...base,
+    nodes: { ...nodes, [base.root]: { ...root, children: fields.map((field) => field.id) } },
+  }
+}
+
+const ASKS_FOR_EMAIL = documentAsking([
+  { id: "a", props: { name: "email", kind: "email", label: "Email", required: true } },
+  { id: "b", props: { name: "note", label: "Note" } },
+])
+
+function asking(document: CheckoutSchema): void {
+  resolveRevisionToPrice.mockResolvedValue({
+    document,
+    revisionId: "rev_1",
+    projectId: "proj_1",
+    pageId: "page_1",
+    degraded: false,
+  })
+}
+
+async function errorsOf(response: Response): Promise<Record<string, string>> {
+  const body = (await response.json()) as { errors?: Record<string, string> }
+
+  return body.errors ?? {}
+}
+
 const BODY = {
   pageId: "page_1",
   sessionId: "cs_1",
@@ -100,19 +165,19 @@ async function problemOf(response: Response): Promise<string> {
 beforeEach(() => {
   vi.clearAllMocks()
   rateLimit.mockResolvedValue({ allowed: true, retryAfter: 0 })
-  resolveRevisionToPrice.mockResolvedValue({
-    document: { settings: {} },
-    revisionId: "rev_1",
-    projectId: "proj_1",
-    pageId: "page_1",
-    degraded: false,
-  })
+  /*
+   * A real document, not a stand-in. It used to be `{ settings: {} }`,
+   * which is not a CheckoutSchema and only passed because nothing walked
+   * it; the field check walks it.
+   */
+  asking(documentAsking([]))
   findSession.mockResolvedValue({ id: "cs_1", pageId: "page_1", revisionId: "rev_1" })
   findConnection.mockResolvedValue({ stripeAccountId: "acct_1", chargesEnabled: true })
   findForQuote.mockResolvedValue(null)
   hold.mockResolvedValue({ id: "red_1", heldUntil: new Date() })
   recomputeQuote.mockReturnValue({ ok: true, quote: QUOTE })
   recordIntent.mockResolvedValue(undefined)
+  recordFields.mockResolvedValue(undefined)
   createIntent.mockResolvedValue({
     ok: true,
     value: { id: "pi_1", clientSecret: "pi_1_secret", status: "requires_payment_method" },
@@ -382,5 +447,129 @@ describe("how often it may be asked", () => {
 
     expect(response.status).toBe(429)
     expect(resolveRevisionToPrice).not.toHaveBeenCalled()
+  })
+})
+
+describe("the fields a customer filled in", () => {
+  it("records them against the session", async () => {
+    asking(ASKS_FOR_EMAIL)
+
+    await POST(ask({ ...BODY, fields: { email: "buyer@example.com", note: "Leave at the door" } }))
+
+    expect(recordFields).toHaveBeenCalledWith("cs_1", {
+      email: "buyer@example.com",
+      note: "Leave at the door",
+    })
+  })
+
+  it("records what the document asked for, not what the browser sent", async () => {
+    // A stale tab submitting a field the merchant has since removed is an
+    // ordinary thing. Dropped rather than refused, and never stored.
+    asking(ASKS_FOR_EMAIL)
+
+    await POST(ask({ ...BODY, fields: { email: "buyer@example.com", gone: "x", note: "" } }))
+
+    expect(recordFields).toHaveBeenCalledWith("cs_1", { email: "buyer@example.com", note: "" })
+  })
+
+  it("records them before Stripe is asked for a payment", async () => {
+    /*
+     * A crash between the two would otherwise lose the evidence for a
+     * payment that did happen, and § Disputes needs it years later.
+     */
+    asking(ASKS_FOR_EMAIL)
+    const order: string[] = []
+    recordFields.mockImplementation(async () => {
+      order.push("fields")
+    })
+    createIntent.mockImplementation(async () => {
+      order.push("stripe")
+
+      return {
+        ok: true,
+        value: { id: "pi_1", clientSecret: "s", status: "requires_payment_method" },
+      }
+    })
+
+    await POST(ask({ ...BODY, fields: { email: "buyer@example.com" } }))
+
+    expect(order).toEqual(["fields", "stripe"])
+  })
+
+  it("needs none from a checkout that asks for none", async () => {
+    await POST(ask(BODY))
+
+    expect(recordFields).toHaveBeenCalledWith("cs_1", {})
+    expect(createIntent).toHaveBeenCalled()
+  })
+})
+
+describe("a checkout that was not filled in", () => {
+  beforeEach(() => {
+    asking(ASKS_FOR_EMAIL)
+  })
+
+  it("refuses, naming the field and what is wrong with it", async () => {
+    const response = await POST(ask({ ...BODY, fields: { note: "Leave at the door" } }))
+
+    expect(response.status).toBe(422)
+    expect(Object.keys(await errorsOf(response))).toEqual(["email"])
+  })
+
+  it("refuses one whose answer is not what the field asked for", async () => {
+    const response = await POST(ask({ ...BODY, fields: { email: "not-an-email" } }))
+
+    expect(response.status).toBe(422)
+    expect(Object.keys(await errorsOf(response))).toEqual(["email"])
+  })
+
+  it("refuses a request that sent no fields at all", async () => {
+    // Absent is not malformed, so it is checked rather than rejected — and a
+    // document that asks for an email is what refuses it.
+    const response = await POST(ask(BODY))
+
+    expect(response.status).toBe(422)
+    expect(Object.keys(await errorsOf(response))).toEqual(["email"])
+  })
+
+  it("never charges for one", async () => {
+    await POST(ask({ ...BODY, fields: {} }))
+
+    expect(createIntent).not.toHaveBeenCalled()
+  })
+
+  it("never takes a coupon redemption for one", async () => {
+    // Before the hold, so a refusal leaves nothing standing for half an hour.
+    findForQuote.mockResolvedValue({ coupon: { id: "cpn_1" } })
+
+    await POST(ask({ ...BODY, selections: { ...BODY.selections, couponCode: "TENOFF" } }))
+
+    expect(hold).not.toHaveBeenCalled()
+  })
+
+  it("stores nothing", async () => {
+    await POST(ask({ ...BODY, fields: {} }))
+
+    expect(recordFields).not.toHaveBeenCalled()
+  })
+
+  it("logs which fields were wrong and never what was typed", async () => {
+    // docs/security.md: field content is not logged. An address in a log
+    // line would outlive the retention the financial record gives it.
+    await POST(ask({ ...BODY, fields: { email: "not-an-email", note: "Leave at the door" } }))
+
+    expect(info).toHaveBeenCalledWith("checkout.intent.fields_refused", {
+      sessionId: "cs_1",
+      fields: ["email"],
+    })
+    expect(JSON.stringify(info.mock.calls)).not.toContain("Leave at the door")
+    expect(JSON.stringify(info.mock.calls)).not.toContain("not-an-email")
+  })
+
+  it("refuses fields that are not an object at all", async () => {
+    const response = await POST(ask({ ...BODY, fields: ["email"] }))
+
+    expect(response.status).toBe(400)
+    expect(createIntent).not.toHaveBeenCalled()
   })
 })
