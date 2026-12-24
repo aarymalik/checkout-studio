@@ -258,7 +258,7 @@ export const orderRepository = {
         const session = await tx.checkoutSession.update({
           where: { id: order.checkoutSessionId },
           data: { status: "completed" },
-          select: { ip: true, userAgent: true },
+          select: { ip: true, userAgent: true, formData: true },
         })
 
         const created = await tx.order.create({
@@ -276,6 +276,14 @@ export const orderRepository = {
             total: order.total,
             ip: session.ip,
             userAgent: session.userAgent,
+            /*
+             * Spread rather than assigned, so a checkout that collected no
+             * fields leaves the column null rather than holding a JSON
+             * null. The two read the same from TypeScript and differently
+             * from Postgres, and "nothing was asked" is not "they answered
+             * nothing".
+             */
+            ...(session.formData === null ? {} : { formData: session.formData }),
             items: { create: order.items.map((item) => ({ ...item })) },
           },
           select: { id: true },

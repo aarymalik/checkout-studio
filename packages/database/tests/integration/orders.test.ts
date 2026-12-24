@@ -224,6 +224,90 @@ describe("recording an order", () => {
   })
 })
 
+describe("the fields a customer filled in", () => {
+  it("travel from the session onto the order", async () => {
+    // § Disputes needs them on the financial record, with the financial
+    // record's retention. Copied at creation, as the IP and the user agent
+    // already are, because the session is not kept for ever.
+    const fixture = await aCheckout()
+
+    await checkoutSessionRepository.recordFields(fixture.sessionId, {
+      email: "buyer@example.com",
+      "delivery-note": "Leave with a neighbour",
+    })
+
+    const id = await anOrder(fixture)
+
+    expect(
+      (await prisma.order.findUniqueOrThrow({ where: { id }, select: { formData: true } }))
+        .formData,
+    ).toStrictEqual({ email: "buyer@example.com", "delivery-note": "Leave with a neighbour" })
+  })
+
+  it("leave the column alone on a checkout that collected none", async () => {
+    /*
+     * Null rather than a JSON null. The two read the same from TypeScript
+     * and differently from Postgres, and "nothing was asked" is not "they
+     * answered nothing".
+     */
+    const id = await anOrder(await aCheckout())
+
+    const stored = await prisma.$queryRaw<{ isNull: boolean }[]>`
+      SELECT "formData" IS NULL AS "isNull" FROM "Order" WHERE id = ${id}
+    `
+
+    expect(stored[0]?.isNull).toBe(true)
+  })
+
+  it("are the last ones submitted, not every one ever submitted", async () => {
+    // A customer who goes back and corrects an address has one answer, not
+    // two. Merging would keep a field they deleted and call it evidence.
+    const fixture = await aCheckout()
+
+    await checkoutSessionRepository.recordFields(fixture.sessionId, {
+      email: "typo@example.com",
+      phone: "0100",
+    })
+    await checkoutSessionRepository.recordFields(fixture.sessionId, {
+      email: "buyer@example.com",
+    })
+
+    const id = await anOrder(fixture)
+
+    expect(
+      (await prisma.order.findUniqueOrThrow({ where: { id }, select: { formData: true } }))
+        .formData,
+    ).toStrictEqual({ email: "buyer@example.com" })
+  })
+
+  it("reach the evidence package a dispute is answered with", async () => {
+    const fixture = await aCheckout()
+
+    await checkoutSessionRepository.recordFields(fixture.sessionId, { email: "buyer@example.com" })
+
+    const id = await anOrder(fixture)
+
+    expect(
+      (await orderRepository.findDisputeEvidence({ userId: fixture.userId }, id))?.formData,
+    ).toStrictEqual({ email: "buyer@example.com" })
+  })
+
+  it("are written against the session they belong to", async () => {
+    const fixture = await aCheckout()
+    const other = await aCheckout(fixture)
+
+    await checkoutSessionRepository.recordFields(fixture.sessionId, { email: "buyer@example.com" })
+
+    const id = await anOrder(other, { stripePaymentIntentId: "pi_2" })
+
+    const stored = await prisma.$queryRaw<{ isNull: boolean }[]>`
+      SELECT "formData" IS NULL AS "isNull" FROM "Order" WHERE id = ${id}
+    `
+
+    expect(stored[0]?.isNull).toBe(true)
+  })
+})
+
 describe("a payment that already has an order", () => {
   it("answers with the order it already has", async () => {
     const fixture = await aCheckout()

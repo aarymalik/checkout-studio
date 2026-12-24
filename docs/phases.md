@@ -1463,16 +1463,31 @@ write that flags the order, and the package is the order's own record in any
 case. `disputeStatus` comes back instead, and what to do about an undisputed
 order is the caller's.
 
-One bullet of the five cannot be satisfied yet, and it is worth stating
-plainly rather than discovering later. `Order.formData` is declared and
-nothing writes it. The customer's filled-in fields do reach us, through the
-Forms plugin's `/api/submissions`, but `Submission` is keyed on `pageId`
-alone — no session, no order, no payment — so no submission can be
-attributed to a purchase, and guessing by page and time is not something
-that belongs in dispute evidence. Closing it means either the intent request
-carrying the fields and `record` writing them, or a submission naming the
-session it belongs to. The read already returns the column, so neither
-change touches it.
+The fifth bullet, the customer's submitted fields, needed a write path
+before it meant anything: `Order.formData` was declared and nothing wrote
+it. The fields do reach us — a checkout page's inputs are the forms plugin's
+components, posting to `/api/submissions` — but `Submission` is keyed on
+`pageId` alone, with no link to a session, an order or a payment, so nothing
+in it can be attributed to a purchase, and attributing by page and timestamp
+is not something that belongs in dispute evidence.
+
+So the fields travel with the payment instead. A checkout has one button:
+there is no separate submit, and the values have to be in hand at pay time
+anyway. `checkoutSessionRepository.recordFields` stores them on the session
+and `orderRepository.record` copies them onto the order at creation, exactly
+as it already copies the IP and the user agent, and for the same reason —
+the session is not kept for ever and the evidence is. They are set rather
+than merged: a customer who goes back and corrects an address has one
+answer, and merging would keep a field they deleted and call it evidence.
+
+A checkout that collects no fields leaves the column SQL null rather than a
+JSON null. The two read the same from TypeScript and differently from
+Postgres, and "nothing was asked" is not "they answered nothing".
+
+What writes it is the next piece: the intent request carrying the fields and
+checking them against the page's own published document, by the same rules
+the submissions route applies. Until that lands the column is reachable only
+from the repository.
 
 What remains of step 18 after that is presenting the package to the merchant
 and the notification — the handler alerting on the event is what the

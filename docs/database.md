@@ -504,7 +504,7 @@ A settled dispute is never moved back to `open` or `none`, and the guard is in t
 
 `revisionId` records exactly which published revision the customer saw. Dispute evidence depends on it, so a revision referenced by an order is never pruned.
 
-`formData` is declared and nothing writes it. The customer's filled-in fields do reach us — the Forms plugin stores them through `/api/submissions` — but `Submission` is keyed on `pageId` alone, with no link to a checkout session, an order or a payment, so no submission can be attributed to a purchase. Until either the intent request carries the fields or a submission names the session it belongs to, the evidence package `orderRepository.findDisputeEvidence` assembles is complete except for this one bullet of [stripe-integration.md](./stripe-integration.md) § Disputes. The column is read rather than skipped, so closing the gap needs no change to the read.
+`formData` is copied from the checkout session when the order is created, the same way `ip` and `userAgent` are. It is not taken from `Submission`: that table serves form pages, is keyed on `pageId` alone, and has no link to a session, an order or a payment, so nothing in it can be attributed to a purchase — and attributing by page and timestamp is not something that belongs in dispute evidence. A checkout that collects no fields leaves the column SQL null rather than a JSON null, because "nothing was asked" is not "they answered nothing".
 
 `ip`, `userAgent`, and `formData` are dispute evidence. They are part of the financial record and follow its retention, not the 7-day telemetry retention in [observability.md](./observability.md).
 
