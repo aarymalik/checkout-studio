@@ -905,6 +905,10 @@ Merchant submits evidence via their own Stripe dashboard
 charge.dispute.closed → outcome recorded
 ```
 
+Both events reach one handler. The dispute is retrieved from Stripe before anything is written, exactly as § Order Creation retrieves an intent rather than reading the payload's amount, so the name of the event that woke us carries no information the answer does not already hold: `created` and `closed` both end at "this is where the dispute stands now". That is what makes a late redelivery harmless — a `created` arriving after the dispute was lost retrieves a lost dispute. A handler per event would have written the status its own name implies, which is the thing that goes wrong.
+
+Stripe's seven statuses map onto the order's four. `needs_response` and `under_review` are an open dispute, `won` and `lost` are themselves, and the `warning_…` inquiries are the reason `none` is one of the four: an inquiry opens and closes through these same two events, and one that closes without becoming a dispute leaves the order undisputed rather than won. A status we have never seen raises rather than being guessed at, because guessing writes an invented state onto a financial record.
+
 Because published revisions are immutable per [history-versioning.md](./history-versioning.md), we can prove exactly what a customer saw at the moment of purchase. That is frequently the deciding evidence in a dispute, and it is a direct benefit of the revision architecture.
 
 ---

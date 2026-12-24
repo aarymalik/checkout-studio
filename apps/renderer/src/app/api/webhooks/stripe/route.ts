@@ -3,6 +3,7 @@ import { after } from "next/server"
 import {
   dispatch,
   handleAccountUpdated,
+  handleChargeDispute,
   handleChargeRefunded,
   handlePaymentCanceled,
   handlePaymentFailed,
@@ -171,6 +172,12 @@ function handlersFor(now: Date): WebhookHandlers {
     "payment_intent.canceled": handlePaymentCanceled,
     "charge.refunded": (event) =>
       handleChargeRefunded(event, { secretKey: getEnv().STRIPE_SECRET_KEY }),
+    // Both of § Disputes' events, because the handler retrieves the dispute
+    // and so does not need to know which of them woke it.
+    "charge.dispute.created": (event) =>
+      handleChargeDispute(event, { secretKey: getEnv().STRIPE_SECRET_KEY }),
+    "charge.dispute.closed": (event) =>
+      handleChargeDispute(event, { secretKey: getEnv().STRIPE_SECRET_KEY }),
   }
 }
 

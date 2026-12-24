@@ -1420,6 +1420,33 @@ which is what an order is keyed on, and a dispute against a charge with no
 intent behind it reports no payment — one of the merchant's own, taken some
 other way on an account that is theirs to use.
 
+One handler serves both events, and the retrieve is why. `created` and
+`closed` both end at "this is where the dispute stands now, write it down",
+so the name of the event that woke us is not information. Two handlers would
+have been two copies of one and a third thing to keep in step, and each
+would have been tempted to write the status its own name implies — which is
+precisely what a late redelivery makes wrong. The event's type is logged, so
+the two are still told apart by anybody reading.
+
+The seven-to-four mapping lives here rather than in the retrieve, next to
+the rest of what an event means. A status we have never seen raises instead
+of being guessed at: guessing would write an invented state onto a financial
+record, and the row carrying the reason is how somebody finds out Stripe has
+added one. The payment is checked before the status is mapped, so a
+merchant's own dispute in a state we do not know is not worth failing a row
+over — the ordering is deliberate and tested.
+
+Everything else is the shape `charge.refunded` already set. A dispute
+against a charge with no payment behind it, or against a payment with no
+order of ours, is logged and returns. `stale` from the repository is a
+delivery that arrived behind the one that settled the dispute, and it is a
+line in the log rather than a failed row, because failing it would queue a
+retry that reaches the same answer for ever.
+
+What remains of step 18 is the evidence package § Disputes describes and the
+merchant notification — the handler alerting on the event is what the
+single-column trade-off in docs/database.md relies on.
+
 Three paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…` and `/api/v1/orders/{id}/refund`, and nothing
 else in the Studio is versioned that way; one route that was would be a

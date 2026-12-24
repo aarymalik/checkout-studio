@@ -43,6 +43,8 @@ export type { CreateIntentInput, CreatedIntent } from "./services/stripe/intents
 export { handleAccountUpdated } from "./services/stripe/webhooks/handlers/account"
 export { handleChargeRefunded } from "./services/stripe/webhooks/handlers/charge"
 export type { ChargeHandlerOptions } from "./services/stripe/webhooks/handlers/charge"
+export { handleChargeDispute } from "./services/stripe/webhooks/handlers/dispute"
+export type { DisputeHandlerOptions } from "./services/stripe/webhooks/handlers/dispute"
 export {
   handlePaymentCanceled,
   handlePaymentFailed,
