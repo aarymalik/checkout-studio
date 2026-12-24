@@ -1264,3 +1264,106 @@ describe("the evidence a merchant answers a dispute with", () => {
     expect(evidence?.orderId).not.toBe(id)
   })
 })
+
+describe("who to tell that an order was disputed", () => {
+  it("gives the owner's address and enough to name the sale", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    const owner = await prisma.user.findUniqueOrThrow({
+      where: { id: fixture.userId },
+      select: { email: true },
+    })
+
+    expect(await orderRepository.findDisputeNotice("pi_1")).toStrictEqual({
+      orderId: id,
+      projectId: fixture.projectId,
+      projectName: "P",
+      pageTitle: "Checkout",
+      email: owner.email,
+      fullName: null,
+      emailVerified: true,
+      currency: "GBP",
+      total: 10_000,
+      amountRefunded: 0,
+    })
+  })
+
+  it("gives the name they gave, when they gave one", async () => {
+    const fixture = await aCheckout()
+
+    await anOrder(fixture)
+    await prisma.user.update({
+      where: { id: fixture.userId },
+      data: { fullName: "A Merchant" },
+    })
+
+    expect((await orderRepository.findDisputeNotice("pi_1"))?.fullName).toBe("A Merchant")
+  })
+
+  it("says when the address was never proven rather than refusing to answer", async () => {
+    /*
+     * An unverified address is not a channel to trust with somebody's
+     * chargeback, but answering null would make an order that is ours
+     * indistinguishable from one that is not, and the caller would log the
+     * wrong thing about it.
+     */
+    const fixture = await aCheckout()
+
+    await anOrder(fixture)
+    await prisma.user.update({
+      where: { id: fixture.userId },
+      data: { emailVerifiedAt: null },
+    })
+
+    const notice = await orderRepository.findDisputeNotice("pi_1")
+
+    expect(notice?.emailVerified).toBe(false)
+    expect(notice?.email).not.toBe("")
+  })
+
+  it("reports what has already come back on the order", async () => {
+    // A dispute on an order that was partly refunded is a different
+    // conversation from one on an order that was not.
+    const fixture = await aCheckout()
+
+    await anOrder(fixture)
+    await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 2_500 })
+
+    expect((await orderRepository.findDisputeNotice("pi_1"))?.amountRefunded).toBe(2_500)
+  })
+
+  it("still answers after the project was deleted", async () => {
+    // A chargeback is money. A merchant who threw the checkout away is
+    // still the one it is taken from.
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    await prisma.project.update({ where: { id: fixture.projectId }, data: { deletedAt: NOW } })
+
+    expect((await orderRepository.findDisputeNotice("pi_1"))?.orderId).toBe(id)
+  })
+
+  it("gives nothing for a payment we made no order for", async () => {
+    await anOrder(await aCheckout())
+
+    expect(await orderRepository.findDisputeNotice("pi_somebody_else")).toBeNull()
+  })
+
+  it("gives the owner of the order the payment names", async () => {
+    const fixture = await aCheckout()
+
+    await anOrder(fixture)
+
+    const other = await aCheckout()
+
+    await anOrder(other, { stripePaymentIntentId: "pi_2" })
+
+    const owner = await prisma.user.findUniqueOrThrow({
+      where: { id: other.userId },
+      select: { email: true },
+    })
+
+    expect((await orderRepository.findDisputeNotice("pi_2"))?.email).toBe(owner.email)
+  })
+})

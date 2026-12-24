@@ -1507,9 +1507,30 @@ mocked as `{ settings: {} }`, which is not a `CheckoutSchema` and passed
 only because nothing in the route had ever walked the document. The field
 check walks it, so the stub is now a real empty document.
 
-What remains of step 18 after that is presenting the package to the merchant
-and the notification — the handler alerting on the event is what the
-single-column trade-off in docs/database.md relies on.
+`orderRepository.findDisputeNotice` is who to tell. § Disputes asks for the
+merchant to be "notified immediately (email + in-app)", and the two halves
+are not the same size: email has a sender already — `EmailSender`, with
+Resend behind it and a recording one for tests — while in-app has no
+`Notification` model at all, and that is a feature more than disputes would
+use. So the email comes first and the lookup comes before that.
+
+Keyed on the payment rather than scoped to an owner, because a webhook has
+no tenant — the same reason `recordDispute` is. A deleted project still
+answers, for the reason `findDisputeEvidence` gives: a chargeback is money,
+and a merchant who threw the checkout away is still the one it is taken
+from.
+
+Whether the address was ever proven is reported rather than filtered on. An
+unverified address is not a channel to trust with somebody's chargeback, but
+answering null would make an order that is ours indistinguishable from one
+that is not, and the handler would log the wrong thing about it. In practice
+an account holding orders has signed in to publish the checkout that took
+them, so it is near-always proven; near is not always.
+
+What remains of step 18 after that is composing the message and sending it,
+the in-app half once there is somewhere to put a notification, and the route
+presenting the evidence package. The notification is what the single-column
+trade-off in docs/database.md relies on.
 
 Three paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…` and `/api/v1/orders/{id}/refund`, and nothing
