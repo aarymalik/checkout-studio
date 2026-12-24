@@ -6,6 +6,7 @@ import {
   stripeConnectionRepository,
 } from "@checkout-studio/database"
 import { logger } from "@checkout-studio/observability"
+import { checkSubmission } from "@checkout-studio/plugin-core-forms/renderer"
 import type { Quote, Selections } from "@checkout-studio/types"
 
 import { getEnv } from "../../../../env"
@@ -62,6 +63,23 @@ interface Body {
   sessionId?: unknown
   quote?: unknown
   selections?: unknown
+  fields?: unknown
+}
+
+/**
+ * The non-payment fields the customer filled in, or null if the body is
+ * malformed.
+ *
+ * Absent is not malformed: a checkout with no fields on it collects none,
+ * and an empty record is then checked against a document that asks for
+ * nothing and passes. A checkout that does ask fails the check rather than
+ * this, which is what puts the field names in the answer.
+ */
+function fieldsIn(value: unknown): Record<string, unknown> | null {
+  if (value === undefined) return {}
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null
+
+  return value as Record<string, unknown>
 }
 
 /** Why a payment cannot be started, in words a customer can read. */
@@ -97,8 +115,15 @@ export async function POST(request: Request): Promise<Response> {
   const sessionId = typeof body.sessionId === "string" ? body.sessionId : ""
   const selections = selectionsIn(body.selections)
   const presented = body.quote
+  const fields = fieldsIn(body.fields)
 
-  if (pageId === "" || sessionId === "" || selections === null || typeof presented !== "object") {
+  if (
+    pageId === "" ||
+    sessionId === "" ||
+    selections === null ||
+    fields === null ||
+    typeof presented !== "object"
+  ) {
     return Response.json({ error: "A payment needs a basket and a quote." }, { status: 400 })
   }
 
@@ -175,6 +200,37 @@ export async function POST(request: Request): Promise<Response> {
 
     return refuse(checked.reason)
   }
+
+  /*
+   * What the customer filled in, checked against the page's own published
+   * document by the same rules the submissions route applies: which fields
+   * existed, which were required, which were conditional. The browser
+   * checked them too, so a failure here is a stale tab or a request
+   * somebody assembled — and either way the merchant would be left with an
+   * order they cannot fulfil.
+   *
+   * Before the coupon hold and before Stripe, so a refusal costs nothing.
+   * Stored before the intent rather than after it, because a crash in
+   * between would lose the evidence for a payment that did happen, and
+   * § Disputes needs it years later.
+   */
+  const submission = checkSubmission(revision.document, fields)
+
+  if (Object.keys(submission.errors).length > 0) {
+    /*
+     * Names only. docs/security.md: field content is not logged, and an
+     * address in a log line would outlive the retention the financial
+     * record gives it.
+     */
+    logger.info("checkout.intent.fields_refused", {
+      sessionId: session.id,
+      fields: Object.keys(submission.errors),
+    })
+
+    return Response.json({ errors: submission.errors }, { status: 422 })
+  }
+
+  await checkoutSessionRepository.recordFields(session.id, submission.values)
 
   if (coupon !== null) {
     const held = await couponRepository.hold({
