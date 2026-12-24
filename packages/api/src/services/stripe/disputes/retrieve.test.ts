@@ -23,6 +23,7 @@ const DISPUTE = {
   currency: "gbp",
   reason: "fraudulent",
   status: "needs_response",
+  evidence_details: { due_by: 1_798_761_540, has_evidence: false, past_due: false },
 }
 
 const fetchMock = vi.fn()
@@ -92,7 +93,13 @@ describe("asking Stripe about a dispute", () => {
 
     expect(result).toStrictEqual({
       ok: true,
-      value: { id: "dp_1", paymentIntentId: "pi_1", status: "needs_response" },
+      value: {
+        id: "dp_1",
+        paymentIntentId: "pi_1",
+        status: "needs_response",
+        reason: "fraudulent",
+        evidenceDueBy: new Date("2026-12-31T23:59:00.000Z"),
+      },
     })
   })
 
@@ -153,11 +160,112 @@ describe("asking Stripe about a dispute", () => {
   })
 })
 
+describe("the deadline and the reason", () => {
+  it("reads the evidence deadline as a moment", async () => {
+    expect(await retrieveDispute("dp_1", ACCOUNT, KEY)).toMatchObject({
+      ok: true,
+      value: { evidenceDueBy: new Date("2026-12-31T23:59:00.000Z") },
+    })
+  })
+
+  it("reads whole seconds, not milliseconds", async () => {
+    // Stripe counts in seconds. Read as milliseconds this would land in
+    // 1970 and the notice would say a chargeback was already past due.
+    answers({ ...DISPUTE, evidence_details: { due_by: 1_798_761_540 } })
+
+    const result = await retrieveDispute("dp_1", ACCOUNT, KEY)
+
+    expect(result).toMatchObject({ ok: true })
+    expect(result.ok && result.value.evidenceDueBy?.getUTCFullYear()).toBe(2026)
+  })
+
+  it("answers with no deadline when Stripe gave none", async () => {
+    // An inquiry can have none, and the notice then promises no date.
+    answers({ ...DISPUTE, evidence_details: { due_by: null } })
+
+    expect(await retrieveDispute("dp_1", ACCOUNT, KEY)).toMatchObject({
+      ok: true,
+      value: { evidenceDueBy: null },
+    })
+  })
+
+  it("answers with no deadline when there is no evidence block at all", async () => {
+    const { evidence_details: _omitted, ...withoutDetails } = DISPUTE
+
+    answers(withoutDetails)
+
+    expect(await retrieveDispute("dp_1", ACCOUNT, KEY)).toMatchObject({
+      ok: true,
+      value: { evidenceDueBy: null },
+    })
+  })
+
+  it("answers with no deadline rather than refusing a figure it cannot read", async () => {
+    /*
+     * Unlike the status and the reason, nothing is written or said wrongly
+     * by a missing deadline — the notice simply promises no date. A wrong
+     * one would be worse than none.
+     */
+    answers({ ...DISPUTE, evidence_details: { due_by: "soon" } })
+
+    expect(await retrieveDispute("dp_1", ACCOUNT, KEY)).toMatchObject({
+      ok: true,
+      value: { evidenceDueBy: null },
+    })
+  })
+
+  it("answers with no deadline for a figure written as words", async () => {
+    // A numeric string would otherwise multiply into a plausible date.
+    answers({ ...DISPUTE, evidence_details: { due_by: "1798761540" } })
+
+    expect(await retrieveDispute("dp_1", ACCOUNT, KEY)).toMatchObject({
+      ok: true,
+      value: { evidenceDueBy: null },
+    })
+  })
+
+  it("answers with no deadline for a flag where a time should be", async () => {
+    answers({ ...DISPUTE, evidence_details: { due_by: true } })
+
+    expect(await retrieveDispute("dp_1", ACCOUNT, KEY)).toMatchObject({
+      ok: true,
+      value: { evidenceDueBy: null },
+    })
+  })
+
+  it("answers with no deadline for a zero rather than a date in 1970", async () => {
+    answers({ ...DISPUTE, evidence_details: { due_by: 0 } })
+
+    expect(await retrieveDispute("dp_1", ACCOUNT, KEY)).toMatchObject({
+      ok: true,
+      value: { evidenceDueBy: null },
+    })
+  })
+
+  it("answers with no deadline for a figure a date cannot hold", async () => {
+    answers({ ...DISPUTE, evidence_details: { due_by: 9e300 } })
+
+    expect(await retrieveDispute("dp_1", ACCOUNT, KEY)).toMatchObject({
+      ok: true,
+      value: { evidenceDueBy: null },
+    })
+  })
+
+  it("gives the bank's reason back as Stripe writes it", async () => {
+    answers({ ...DISPUTE, reason: "product_not_received" })
+
+    expect(await retrieveDispute("dp_1", ACCOUNT, KEY)).toMatchObject({
+      ok: true,
+      value: { reason: "product_not_received" },
+    })
+  })
+})
+
 describe("an answer no dispute can be written from", () => {
   it("refuses one with no status", async () => {
     // The status decides what is written onto an order, and there is no
     // value that safely stands for "Stripe did not say".
-    answers({ id: "dp_1", payment_intent: "pi_1" })
+    answers({ id: "dp_1", payment_intent: "pi_1", reason: "fraudulent" })
 
     expect(await retrieveDispute("dp_1", ACCOUNT, KEY)).toMatchObject({
       ok: false,
@@ -182,6 +290,21 @@ describe("an answer no dispute can be written from", () => {
     answers({ ...DISPUTE, id: "" })
 
     expect(await retrieveDispute("dp_1", ACCOUNT, KEY)).toMatchObject({ ok: false, status: 502 })
+  })
+
+  it("refuses one with no reason", async () => {
+    /*
+     * Stripe always sends one, so a 200 without it is not a dispute Stripe
+     * is describing — and a word invented here would go into what a
+     * merchant is told about their own money.
+     */
+    answers({ ...DISPUTE, reason: null })
+
+    expect(await retrieveDispute("dp_1", ACCOUNT, KEY)).toMatchObject({
+      ok: false,
+      status: 502,
+      message: "Stripe did not describe the dispute.",
+    })
   })
 
   it("passes Stripe's own refusal through", async () => {

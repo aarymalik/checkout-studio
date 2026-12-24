@@ -37,6 +37,8 @@ interface DisputeResponse {
   id?: unknown
   payment_intent?: unknown
   status?: unknown
+  reason?: unknown
+  evidence_details?: unknown
 }
 
 export interface RetrievedDispute {
@@ -61,10 +63,51 @@ export interface RetrievedDispute {
    * would be written onto a financial record as though Stripe had said it.
    */
   status: string
+  /**
+   * Why the bank says the money should come back, in Stripe's vocabulary.
+   *
+   * Underscored — `fraudulent`, `product_not_received`. Validated like the
+   * status rather than defaulted: Stripe always sends one, so a 200 without
+   * it is not a dispute Stripe is describing, and a word invented here would
+   * go into what a merchant is told about their own money.
+   */
+  reason: string
+  /**
+   * When Stripe stops accepting evidence, or null.
+   *
+   * Null is a real answer: an inquiry can have no deadline, and
+   * `evidence_details` need not be there at all. Not validated for that
+   * reason — unlike the status and the reason, nothing is written or said
+   * wrongly by its absence, and the notice simply promises no date.
+   */
+  evidenceDueBy: Date | null
 }
 
 function text(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null
+}
+
+/**
+ * The evidence deadline, read out of `evidence_details`.
+ *
+ * Stripe sends it as whole seconds. Anything else — a missing block, a
+ * missing or non-numeric `due_by`, a figure outside what a Date can hold —
+ * is read as "no deadline" rather than refused, because the notice is
+ * written either way and a wrong date would be worse than none.
+ */
+function dueBy(value: unknown): Date | null {
+  if (typeof value !== "object" || value === null) return null
+
+  const seconds = (value as Record<string, unknown>)["due_by"]
+
+  // Not a number at all: a numeric string or a boolean would otherwise
+  // multiply into a perfectly plausible date.
+  if (typeof seconds !== "number" || seconds <= 0) return null
+
+  const at = new Date(seconds * 1000)
+
+  // NaN, Infinity, and any figure too large for a Date all land here.
+  return Number.isNaN(at.getTime()) ? null : at
 }
 
 export async function retrieveDispute(
@@ -85,13 +128,15 @@ export async function retrieveDispute(
 
   const id = text(result.value.id)
   const status = text(result.value.status)
+  const reason = text(result.value.reason)
 
   /*
    * A 200 that does not describe a dispute. A refusal rather than a shape
-   * filled in, because the status decides what gets written onto an order
-   * and there is no value that safely stands for "Stripe did not say".
+   * filled in, because the status decides what gets written onto an order,
+   * the reason goes into what a merchant is told about their own money, and
+   * there is no value that safely stands for "Stripe did not say".
    */
-  if (id === null || status === null) {
+  if (id === null || status === null || reason === null) {
     return {
       ok: false,
       status: 502,
@@ -102,6 +147,12 @@ export async function retrieveDispute(
 
   return {
     ok: true,
-    value: { id, paymentIntentId: text(result.value.payment_intent), status },
+    value: {
+      id,
+      paymentIntentId: text(result.value.payment_intent),
+      status,
+      reason,
+      evidenceDueBy: dueBy(result.value.evidence_details),
+    },
   }
 }
