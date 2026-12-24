@@ -936,3 +936,247 @@ describe("the dispute on an order", () => {
     expect(await stateOf(id)).toStrictEqual({ status: "paid", amountRefunded: 0 })
   })
 })
+
+describe("the evidence a merchant answers a dispute with", () => {
+  it("gives back the order, what was bought and the page they saw", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    const evidence = await orderRepository.findDisputeEvidence({ userId: fixture.userId }, id)
+
+    expect(evidence).toStrictEqual({
+      orderId: id,
+      projectId: fixture.projectId,
+      pageId: fixture.pageId,
+      stripePaymentIntentId: "pi_1",
+      stripeAccountId: "acct_merchant",
+      currency: "GBP",
+      total: 10_000,
+      amountRefunded: 0,
+      status: "paid",
+      disputeStatus: "none",
+      paidAt: expect.any(Date) as Date,
+      ip: "203.0.113.4",
+      userAgent: "A browser",
+      formData: null,
+      items: [
+        {
+          nodeId: "node_1",
+          kind: "product",
+          label: "A thing",
+          quantity: 2,
+          unitAmount: 4_000,
+          amount: 8_000,
+        },
+        {
+          nodeId: "node_2",
+          kind: "shipping",
+          label: "Post",
+          quantity: 1,
+          unitAmount: 500,
+          amount: 500,
+        },
+      ],
+      revision: {
+        id: fixture.revisionId,
+        number: 1,
+        schema: { version: "1.0.0", nodes: {} },
+        theme: {},
+        symbols: {},
+        schemaVersion: "1.0.0",
+        rendererVersion: "1.0.0",
+        contentHash: null,
+        publishedAt: expect.any(Date) as Date,
+      },
+    })
+  })
+
+  it("gives the revision the customer saw, not the page as it is now", async () => {
+    // The whole reason the revision travels with the order. An immutable
+    // revision is what proves what was on the screen at the moment of
+    // purchase, including the terms and the refund policy, which were nodes
+    // on the page rather than columns anywhere.
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    const later = await revisionRepository.create(
+      { userId: fixture.userId, projectId: fixture.projectId },
+      {
+        pageId: fixture.pageId,
+        kind: "publish",
+        schema: { version: "1.0.0", nodes: { changed: { type: "text" } } },
+        theme: {},
+        schemaVersion: "1.0.0",
+        rendererVersion: "1.0.0",
+        createdBy: "test",
+      },
+    )
+
+    expect(later).not.toBeNull()
+
+    const evidence = await orderRepository.findDisputeEvidence({ userId: fixture.userId }, id)
+
+    expect(evidence?.revision.id).toBe(fixture.revisionId)
+    expect(evidence?.revision.schema).toStrictEqual({ version: "1.0.0", nodes: {} })
+  })
+
+  it("gives back the two times a dispute is argued against", async () => {
+    /*
+     * Both read from the rows rather than asserted to be dates. A dispute
+     * turns on when the customer paid and on what was published to them
+     * before that, so a clock reading taken at assembly, or one time
+     * standing in for the other, is evidence of nothing.
+     */
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    const [order, revision] = await Promise.all([
+      prisma.order.findUniqueOrThrow({ where: { id }, select: { createdAt: true } }),
+      prisma.revision.findUniqueOrThrow({
+        where: { id: fixture.revisionId },
+        select: { createdAt: true },
+      }),
+    ])
+
+    const evidence = await orderRepository.findDisputeEvidence({ userId: fixture.userId }, id)
+
+    expect(evidence?.paidAt).toStrictEqual(order.createdAt)
+    expect(evidence?.revision.publishedAt).toStrictEqual(revision.createdAt)
+    expect(evidence?.revision.publishedAt.getTime()).toBeLessThan(
+      (evidence?.paidAt ?? new Date(0)).getTime(),
+    )
+  })
+
+  it("gives back the hash of what the revision holds", async () => {
+    /*
+     * What makes "this is the document they saw" checkable rather than
+     * asserted. A revision carrying one has to be made rather than the
+     * fixture's given one: revisions are immutable at the database, by the
+     * trigger the append-only migration installs.
+     */
+    const fixture = await aCheckout()
+    const second = await aCheckout(fixture)
+
+    const hashed = await revisionRepository.create(
+      { userId: fixture.userId, projectId: fixture.projectId },
+      {
+        pageId: second.pageId,
+        kind: "publish",
+        schema: { version: "1.0.0", nodes: {} },
+        theme: {},
+        schemaVersion: "1.0.0",
+        rendererVersion: "1.0.0",
+        createdBy: "test",
+        contentHash: "sha256:abc",
+      },
+    )
+
+    if (hashed === null) throw new Error("no revision")
+
+    const id = await anOrder(second, {
+      revisionId: hashed.id,
+      stripePaymentIntentId: "pi_hashed",
+    })
+
+    expect(
+      (await orderRepository.findDisputeEvidence({ userId: fixture.userId }, id))?.revision
+        .contentHash,
+    ).toBe("sha256:abc")
+  })
+
+  it("keeps what was recorded while the customer was there", async () => {
+    // Copied onto the order from the session at purchase, so a dispute
+    // answered months later still has them.
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    const evidence = await orderRepository.findDisputeEvidence({ userId: fixture.userId }, id)
+
+    expect(evidence?.ip).toBe("203.0.113.4")
+    expect(evidence?.userAgent).toBe("A browser")
+    expect(evidence?.paidAt).toBeInstanceOf(Date)
+  })
+
+  it("reports where the dispute stands rather than asking for it", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    await orderRepository.recordDispute({ stripePaymentIntentId: "pi_1", disputeStatus: "open" })
+
+    expect(
+      (await orderRepository.findDisputeEvidence({ userId: fixture.userId }, id))?.disputeStatus,
+    ).toBe("open")
+  })
+
+  it("answers for an order nobody has disputed", async () => {
+    /*
+     * Assembling on `charge.dispute.created` would otherwise race the write
+     * that flags the order, and a merchant arguing a refund wants the same
+     * package. What to do about an undisputed order is the caller's.
+     */
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    expect(
+      (await orderRepository.findDisputeEvidence({ userId: fixture.userId }, id))?.disputeStatus,
+    ).toBe("none")
+  })
+
+  it("reports what has already come back on it", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 2_500 })
+
+    const evidence = await orderRepository.findDisputeEvidence({ userId: fixture.userId }, id)
+
+    expect(evidence?.amountRefunded).toBe(2_500)
+    expect(evidence?.status).toBe("partially_refunded")
+  })
+
+  it("still answers after the project was deleted", async () => {
+    /*
+     * The one place this differs from `findForRefund`. A refund through a
+     * thrown-away checkout is something Stripe's own dashboard can do; this
+     * is not. Only we hold the revision the customer saw.
+     */
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    await prisma.project.update({ where: { id: fixture.projectId }, data: { deletedAt: NOW } })
+
+    expect(
+      (await orderRepository.findDisputeEvidence({ userId: fixture.userId }, id))?.orderId,
+    ).toBe(id)
+  })
+
+  it("gives nothing for an order that belongs to somebody else", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+    const other = await aCheckout()
+
+    expect(await orderRepository.findDisputeEvidence({ userId: other.userId }, id)).toBeNull()
+  })
+
+  it("gives nothing for an order that is not there", async () => {
+    const fixture = await aCheckout()
+
+    await anOrder(fixture)
+
+    expect(
+      await orderRepository.findDisputeEvidence({ userId: fixture.userId }, "ord_nothing"),
+    ).toBeNull()
+  })
+
+  it("gives back the order it was asked for", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+    const other = await anOrder(await aCheckout(fixture), { stripePaymentIntentId: "pi_2" })
+
+    const evidence = await orderRepository.findDisputeEvidence({ userId: fixture.userId }, other)
+
+    expect(evidence?.orderId).toBe(other)
+    expect(evidence?.stripePaymentIntentId).toBe("pi_2")
+    expect(evidence?.orderId).not.toBe(id)
+  })
+})

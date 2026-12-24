@@ -41,9 +41,12 @@ import type { TenantContext } from "../tenant"
  * reason they exist.
  */
 
+/** Mirrors the schema's `OrderItemKind`, which the product layer does not import. */
+export type OrderItemKind = "product" | "bump" | "shipping" | "discount" | "tax"
+
 export interface NewOrderItem {
   nodeId: string
-  kind: "product" | "bump" | "shipping" | "discount" | "tax"
+  kind: OrderItemKind
   label: string
   quantity: number
   unitAmount: number
@@ -120,6 +123,73 @@ export type DisputeRecord = "recorded" | "stale" | "unknown"
 
 /** Where a dispute stops. Nothing moves an order back out of one of these. */
 const SETTLED: readonly DisputeStatus[] = ["won", "lost"]
+
+/**
+ * Everything § Disputes says a merchant needs to answer a chargeback.
+ *
+ * "the published revision as rendered at purchase time; the customer's
+ * submitted form data; timestamps, IP, user agent; the exact terms and
+ * refund policy shown". The last of those is not a column: the terms and
+ * the refund policy were nodes on the page, so they come back inside the
+ * revision's schema, which is the whole reason the revision travels with
+ * the order rather than a copy of the words.
+ */
+export interface DisputeEvidence {
+  orderId: string
+  /** Which project owns it. An audit entry is written against this. */
+  projectId: string
+  pageId: string
+
+  stripePaymentIntentId: string
+  stripeAccountId: string
+
+  currency: string
+  total: number
+  amountRefunded: number
+  status: OrderStatus
+  disputeStatus: DisputeStatus
+
+  /** When the customer paid. The timestamp a dispute is argued against. */
+  paidAt: Date
+  ip: string | null
+  userAgent: string | null
+  /** The non-payment fields the customer filled in, as submitted. */
+  formData: Prisma.JsonValue
+
+  items: readonly EvidenceItem[]
+  revision: EvidenceRevision
+}
+
+/** One line of what was bought, frozen at purchase time. */
+export interface EvidenceItem {
+  nodeId: string
+  kind: OrderItemKind
+  label: string
+  quantity: number
+  unitAmount: number
+  amount: number
+}
+
+/**
+ * The page exactly as the customer saw it.
+ *
+ * Immutable per history-versioning.md, which is what makes it evidence
+ * rather than an account of what the page says today. `rendererVersion` and
+ * `schemaVersion` are part of that: they say which renderer would reproduce
+ * it, so "this is what they saw" can actually be demonstrated.
+ */
+export interface EvidenceRevision {
+  id: string
+  number: number
+  schema: Prisma.JsonValue
+  theme: Prisma.JsonValue
+  symbols: Prisma.JsonValue
+  schemaVersion: string
+  rendererVersion: string
+  contentHash: string | null
+  /** When the revision was created, which is when it was published. */
+  publishedAt: Date
+}
 
 /**
  * What a merchant's own refund request needs to know about an order.
@@ -353,6 +423,108 @@ export const orderRepository = {
     })
 
     return found > 0 ? "stale" : "unknown"
+  },
+
+  /**
+   * Everything a merchant needs to answer a dispute, or null.
+   *
+   * § Disputes: "Evidence package assembled automatically". The merchant
+   * submits it from Stripe's own dashboard — we are not the merchant of
+   * record and have no business filing on their behalf — so this assembles
+   * and nothing more.
+   *
+   * Owner-scoped by the same join as `findForRefund`, and an order
+   * belonging to somebody else reads as one that is not there. Telling the
+   * two apart would let anyone with an order id learn which ids exist.
+   *
+   * ## A deleted project still answers
+   *
+   * The one place this differs from `findForRefund`, deliberately. A
+   * refund through a thrown-away checkout is something Stripe's own
+   * dashboard can do; this is not. Only we hold the revision the customer
+   * saw, and § Connect Disconnection keeps order history precisely because
+   * "those records may be needed for tax, dispute, or legal purposes years
+   * later". A merchant who deleted the project and then got a chargeback
+   * has nowhere else to go.
+   *
+   * ## It does not ask whether the order is disputed
+   *
+   * `disputeStatus` comes back rather than being required, for two
+   * reasons. Assembling on `charge.dispute.created` would otherwise race
+   * the write that flags the order, and the evidence is the order's own
+   * record in any case — a merchant arguing a refund wants the same
+   * package. What to do about an undisputed order is the caller's to
+   * decide, with the status in hand.
+   */
+  async findDisputeEvidence(
+    tenant: TenantContext,
+    orderId: string,
+  ): Promise<DisputeEvidence | null> {
+    const order = await prisma.order.findFirst({
+      where: { id: orderId, page: { project: { userId: tenant.userId } } },
+      select: {
+        id: true,
+        pageId: true,
+        stripePaymentIntentId: true,
+        stripeAccountId: true,
+        currency: true,
+        total: true,
+        amountRefunded: true,
+        status: true,
+        disputeStatus: true,
+        createdAt: true,
+        ip: true,
+        userAgent: true,
+        formData: true,
+        page: { select: { projectId: true } },
+        items: {
+          select: {
+            nodeId: true,
+            kind: true,
+            label: true,
+            quantity: true,
+            unitAmount: true,
+            amount: true,
+          },
+        },
+        revision: {
+          select: {
+            id: true,
+            number: true,
+            schema: true,
+            theme: true,
+            symbols: true,
+            schemaVersion: true,
+            rendererVersion: true,
+            contentHash: true,
+            createdAt: true,
+          },
+        },
+      },
+    })
+
+    if (order === null) return null
+
+    const { page, items, revision, createdAt, id, ...facts } = order
+
+    return {
+      ...facts,
+      orderId: id,
+      projectId: page.projectId,
+      paidAt: createdAt,
+      items,
+      revision: {
+        id: revision.id,
+        number: revision.number,
+        schema: revision.schema,
+        theme: revision.theme,
+        symbols: revision.symbols,
+        schemaVersion: revision.schemaVersion,
+        rendererVersion: revision.rendererVersion,
+        contentHash: revision.contentHash,
+        publishedAt: revision.createdAt,
+      },
+    }
   },
 
   /**
