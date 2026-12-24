@@ -180,7 +180,21 @@ describe("processing, once the response has gone", () => {
       "payment_intent.requires_action",
       "payment_intent.canceled",
       "charge.refunded",
+      "charge.dispute.created",
+      "charge.dispute.closed",
     ])
+  })
+
+  it("gives both of the dispute events to the one handler", async () => {
+    // The handler retrieves the dispute, so the name of the event that
+    // woke it is not information. The map is the only place that says so.
+    await POST(delivery(JSON.stringify(EVENT)))
+    await runDeferred()
+
+    const [, handlers] = dispatch.mock.calls[0] as [StripeEvent, WebhookHandlers]
+
+    expect(handlers["charge.dispute.created"]).toBeTypeOf("function")
+    expect(handlers["charge.dispute.closed"]).toBeTypeOf("function")
   })
 
   it("binds the handlers to the platform key", async () => {
