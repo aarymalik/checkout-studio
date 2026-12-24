@@ -171,6 +171,41 @@ export interface EvidenceItem {
 }
 
 /**
+ * Who to tell about a dispute, and enough to tell them.
+ *
+ * § Disputes: "Merchant notified immediately (email + in-app)". Keyed on
+ * the payment rather than scoped to an owner, because a webhook has no
+ * tenant — the same reason `recordDispute` is.
+ */
+export interface DisputeNotice {
+  orderId: string
+  projectId: string
+  projectName: string
+  pageTitle: string
+  /** The owner's address, lower-cased as the account stores it. */
+  email: string
+  /** Null when they never gave one. A greeting falls back to the address. */
+  fullName: string | null
+  /**
+   * False when the address was never proven.
+   *
+   * Reported rather than filtered on. An unverified address is not a
+   * channel to trust with somebody's chargeback, but refusing to answer at
+   * all would make an order that is ours indistinguishable from one that is
+   * not, and the caller would log the wrong thing about it.
+   *
+   * In practice an account holding orders has signed in to publish the
+   * checkout that took them, so this is near-always true. Near is not
+   * always, and silently writing to an unproven address is the kind of
+   * thing that is only noticed afterwards.
+   */
+  emailVerified: boolean
+  currency: string
+  total: number
+  amountRefunded: number
+}
+
+/**
  * The page exactly as the customer saw it.
  *
  * Immutable per history-versioning.md, which is what makes it evidence
@@ -464,6 +499,55 @@ export const orderRepository = {
    * package. What to do about an undisputed order is the caller's to
    * decide, with the status in hand.
    */
+  /**
+   * Who to tell that an order has been disputed, or null.
+   *
+   * A deleted project still answers, for the reason `findDisputeEvidence`
+   * gives: a chargeback is money, and a merchant who threw the checkout
+   * away is still the one it is taken from.
+   */
+  async findDisputeNotice(stripePaymentIntentId: string): Promise<DisputeNotice | null> {
+    const order = await prisma.order.findUnique({
+      where: { stripePaymentIntentId },
+      select: {
+        id: true,
+        currency: true,
+        total: true,
+        amountRefunded: true,
+        page: {
+          select: {
+            title: true,
+            projectId: true,
+            project: {
+              select: {
+                name: true,
+                user: { select: { email: true, fullName: true, emailVerifiedAt: true } },
+              },
+            },
+          },
+        },
+      },
+    })
+
+    if (order === null) return null
+
+    const { page } = order
+    const { user } = page.project
+
+    return {
+      orderId: order.id,
+      projectId: page.projectId,
+      projectName: page.project.name,
+      pageTitle: page.title,
+      email: user.email,
+      fullName: user.fullName,
+      emailVerified: user.emailVerifiedAt !== null,
+      currency: order.currency,
+      total: order.total,
+      amountRefunded: order.amountRefunded,
+    }
+  },
+
   async findDisputeEvidence(
     tenant: TenantContext,
     orderId: string,

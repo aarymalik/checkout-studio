@@ -29,6 +29,7 @@ export { orderRepository } from "./repositories/order"
 export type {
   DisputeEvidence,
   DisputeFacts,
+  DisputeNotice,
   DisputeRecord,
   DisputeStatus,
   EvidenceItem,
