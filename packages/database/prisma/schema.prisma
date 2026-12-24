@@ -555,6 +555,10 @@ model CheckoutSession {
 
   ip        String?
   userAgent String?
+  /// The non-payment fields the customer filled in, checked against the
+  /// page's own published document before being written. Copied onto the
+  /// order at creation, where § Disputes needs it as evidence.
+  formData  Json?
 
   createdAt DateTime @default(now())
   expiresAt DateTime

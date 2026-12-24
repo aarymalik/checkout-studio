@@ -1,6 +1,7 @@
 import "server-only"
 
 import { prisma } from "../client"
+import type { Prisma } from "../client"
 
 /**
  * One customer's attempt at one checkout.
@@ -219,5 +220,37 @@ export const checkoutSessionRepository = {
    */
   async recordQuote(id: string, quoteId: string): Promise<void> {
     await prisma.checkoutSession.update({ where: { id }, data: { latestQuoteId: quoteId } })
+  },
+
+  /**
+   * Records the non-payment fields the customer filled in.
+   *
+   * § Disputes names "the customer's submitted form data" as part of the
+   * evidence package. `Order.formData` is where it belongs — on the
+   * financial record, with the financial record's retention — and the
+   * session is how it gets there: `orderRepository.record` copies it at
+   * creation, as it already copies the IP and the user agent.
+   *
+   * ## Why not Submission
+   *
+   * The forms plugin's table serves form pages and is keyed on `pageId`
+   * alone, with no link to a session, an order or a payment. Nothing in it
+   * can be attributed to a purchase, and attributing by page and timestamp
+   * is not something that belongs in dispute evidence.
+   *
+   * ## The values are checked before they get here
+   *
+   * Against the page's own published document, by the same rules the
+   * submissions route applies — which fields existed, which were required,
+   * which were conditional. This writes what it is given.
+   *
+   * ## Set, not merged
+   *
+   * A customer who goes back and corrects an address has one answer, not
+   * two, and the last thing they submitted is what they submitted. Merging
+   * would keep a field they deleted and call it evidence.
+   */
+  async recordFields(id: string, fields: Prisma.InputJsonValue): Promise<void> {
+    await prisma.checkoutSession.update({ where: { id }, data: { formData: fields } })
   },
 }

@@ -1,0 +1,15 @@
+-- A session now keeps the non-payment fields the customer filled in.
+--
+-- stripe-integration.md § Disputes names "the customer's submitted form
+-- data" as part of the evidence package, and Order.formData is where it
+-- belongs -- on the financial record, with the financial record's retention.
+-- The session is how it gets there: a checkout has one button, so the
+-- fields arrive with the payment request, and the order copies them at
+-- creation exactly as it already copies the IP and the user agent.
+--
+-- Not Submission. That table serves form pages and is keyed on pageId
+-- alone, with no link to a session, an order or a payment, so nothing in it
+-- can be attributed to a purchase.
+--
+-- Nullable, because a checkout with no fields on it collects none.
+ALTER TABLE "CheckoutSession" ADD COLUMN "formData" JSONB;
