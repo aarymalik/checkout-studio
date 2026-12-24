@@ -1550,9 +1550,20 @@ Money degrades rather than throws. `minorUnitsPerMajor` documents that choice
 for a formatter, and this is one: an ugly line in an email is survivable and
 failing to send a chargeback notice is not.
 
-What remains of step 18 is sending it — which needs `retrieveDispute` to
-carry the reason and the evidence deadline, and the renderer to hold a mail
-key it has never needed — then the in-app half once there is somewhere to put
+`retrieveDispute` now carries both of the things that message needs. The
+reason is validated like the status, because Stripe always sends one, so a
+200 without it is not a dispute Stripe is describing — and a word invented
+here would go into what a merchant is told about their own money. The
+evidence deadline is not validated, for the opposite reason: an inquiry can
+have none and `evidence_details` need not be there at all, so nothing is
+written or said wrongly by its absence and the notice simply promises no
+date. Anything unreadable in its place — a figure written as words, a flag,
+a zero, something too large for a Date — is read as no deadline rather than
+refused, since a wrong date would be worse than none and the alternative is
+failing a webhook row over a decoration.
+
+What remains of step 18 is sending it — which needs the renderer to hold a
+mail key it has never needed — then the in-app half once there is somewhere to put
 a notification, and the route presenting the evidence package. The
 notification is what the single-column trade-off in docs/database.md relies
 on.
