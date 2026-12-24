@@ -1443,8 +1443,39 @@ delivery that arrived behind the one that settled the dispute, and it is a
 line in the log rather than a failed row, because failing it would queue a
 retry that reaches the same answer for ever.
 
-What remains of step 18 is the evidence package § Disputes describes and the
-merchant notification — the handler alerting on the event is what the
+`orderRepository.findDisputeEvidence` assembles the package § Disputes
+describes. Four of its five bullets are columns or rows: the order's own
+timestamp, IP and user agent, the lines that were bought, and the revision.
+The fifth — "the exact terms and refund policy shown" — is not a column at
+all, because the terms and the policy were nodes on the page, which is the
+whole reason the revision travels with the order rather than a copy of the
+words. `schemaVersion` and `rendererVersion` come with it so the document can
+actually be reproduced, and `contentHash` so "this is what they saw" is
+checkable rather than asserted.
+
+Two things differ from `findForRefund` on purpose. A deleted project still
+answers: a refund through a thrown-away checkout is something Stripe's own
+dashboard can do and this is not, and § Connect Disconnection keeps order
+history precisely because those records "may be needed for tax, dispute, or
+legal purposes years later". And it does not require the order to be
+disputed — assembling on `charge.dispute.created` would otherwise race the
+write that flags the order, and the package is the order's own record in any
+case. `disputeStatus` comes back instead, and what to do about an undisputed
+order is the caller's.
+
+One bullet of the five cannot be satisfied yet, and it is worth stating
+plainly rather than discovering later. `Order.formData` is declared and
+nothing writes it. The customer's filled-in fields do reach us, through the
+Forms plugin's `/api/submissions`, but `Submission` is keyed on `pageId`
+alone — no session, no order, no payment — so no submission can be
+attributed to a purchase, and guessing by page and time is not something
+that belongs in dispute evidence. Closing it means either the intent request
+carrying the fields and `record` writing them, or a submission naming the
+session it belongs to. The read already returns the column, so neither
+change touches it.
+
+What remains of step 18 after that is presenting the package to the merchant
+and the notification — the handler alerting on the event is what the
 single-column trade-off in docs/database.md relies on.
 
 Three paths differ from the spec on purpose. stripe-integration.md writes

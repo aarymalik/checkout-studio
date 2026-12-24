@@ -27,11 +27,15 @@ export type { ReceivedWebhook, WebhookSource } from "./repositories/webhookEvent
 
 export { orderRepository } from "./repositories/order"
 export type {
+  DisputeEvidence,
   DisputeFacts,
   DisputeRecord,
   DisputeStatus,
+  EvidenceItem,
+  EvidenceRevision,
   NewOrder,
   NewOrderItem,
+  OrderItemKind,
   OrderStatus,
   RecordedOrder,
   RefundableOrder,
