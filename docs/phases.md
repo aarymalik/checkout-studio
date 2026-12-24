@@ -1527,10 +1527,35 @@ that is not, and the handler would log the wrong thing about it. In practice
 an account holding orders has signed in to publish the checkout that took
 them, so it is near-always proven; near is not always.
 
-What remains of step 18 after that is composing the message and sending it,
-the in-app half once there is somewhere to put a notification, and the route
-presenting the evidence package. The notification is what the single-column
-trade-off in docs/database.md relies on.
+`disputeRaisedEmail` is what it says, kept apart from the sending as the
+auth messages are so the wording can be read and tested without a network in
+the way.
+
+It carries no link of ours. § Disputes has the merchant submitting evidence
+from their own Stripe dashboard, and we are not the merchant of record, so
+the one action this email asks for is one it cannot perform — sending them to
+a page of ours first would add a step to the most time-limited thing a
+merchant ever has to do. The deadline goes in the subject line for the same
+reason, and is left out of it entirely when Stripe gave none, which an
+inquiry sometimes does: a date we invented would be worse than no date.
+
+It is the first email either message file composes that interpolates
+somebody's own words. The project name and the page title are the merchant's,
+and a mail client rendering them as markup is a mail client rendering
+whatever was typed into a page title, so the HTML part escapes them. The auth
+messages do not, and are right not to: they interpolate only URLs this
+codebase built.
+
+Money degrades rather than throws. `minorUnitsPerMajor` documents that choice
+for a formatter, and this is one: an ugly line in an email is survivable and
+failing to send a chargeback notice is not.
+
+What remains of step 18 is sending it — which needs `retrieveDispute` to
+carry the reason and the evidence deadline, and the renderer to hold a mail
+key it has never needed — then the in-app half once there is somewhere to put
+a notification, and the route presenting the evidence package. The
+notification is what the single-column trade-off in docs/database.md relies
+on.
 
 Three paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…` and `/api/v1/orders/{id}/refund`, and nothing

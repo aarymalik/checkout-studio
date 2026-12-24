@@ -23,6 +23,7 @@ export { retrieveDispute } from "./services/stripe/disputes/retrieve"
 export { createRefund } from "./services/stripe/refunds/create"
 export { verifyPayment } from "./services/stripe/orders/verify"
 export { refundOrder } from "./services/orders/refund"
+export { disputeRaisedEmail } from "./services/orders/messages"
 export type {
   ExpectedPayment,
   PaymentCheck,
@@ -33,6 +34,7 @@ export type { RetrievedIntent } from "./services/stripe/intents/retrieve"
 export type { RetrievedCharge } from "./services/stripe/charges/retrieve"
 export type { RetrievedDispute } from "./services/stripe/disputes/retrieve"
 export type { RefundOptions, RefundOutcome, RefundRequest } from "./services/orders/refund"
+export type { DisputeRaisedFacts } from "./services/orders/messages"
 export type {
   CreateRefundInput,
   CreatedRefund,
