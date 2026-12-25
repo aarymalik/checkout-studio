@@ -1625,10 +1625,38 @@ application's and a package may not read the environment. That also makes
 the route the only place the binding can be checked: by the time the
 dispatcher holds the handler, the sender is inside a closure.
 
-What remains of step 18 is the in-app half, once there is somewhere to put a
-notification, and the route presenting the evidence package. The
-notification is what the single-column trade-off in docs/database.md relies
-on.
+`assembleDisputeEvidence` gathers rather than builds. Everything § Disputes
+lists is already written down — the published revision, what the customer
+submitted, the timestamps, the terms they were shown — so the service finds
+it under its owner, leaves an entry, and answers with exactly what it found.
+
+It requires nothing of the dispute. The repository does not filter on it for
+the reason `findDisputeEvidence` gives, and a merchant-facing read has its
+own: an inquiry can be answered before the row ever says `open`, and
+refusing a merchant their own order's record because a webhook has not
+landed yet would be a refusal they could do nothing about. `disputeStatus`
+comes back in the package instead.
+
+A read is audited here and nowhere else. docs/security.md tracks operations
+rather than reads, and this is the exception its "Audit Sensitive
+Operations" line is for: one response carries a customer's address, what
+they typed, their IP and their user agent, which is the widest view of one
+person this product hands out. A dispute is also a proceeding with a
+deadline, so a merchant has their own use for a dated record of when they
+pulled it.
+
+The entry may not withhold the package, which is the opposite of what
+`refundOrder` does and for the opposite reason. There the money has already
+moved and the entry is what somebody reconciles from; here nothing has
+moved, the deadline is the point, and a merchant locked out of their own
+evidence by an audit write is the worse failure. The entry carries counts
+and ids and nothing a customer wrote: the log is kept for seven years, which
+is longer than the record the address came from, so copying it would quietly
+extend its retention.
+
+What remains of step 18 is the route over this, and the in-app half once
+there is somewhere to put a notification. The notification is what the
+single-column trade-off in docs/database.md relies on.
 
 Three paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…` and `/api/v1/orders/{id}/refund`, and nothing
