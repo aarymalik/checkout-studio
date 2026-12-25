@@ -1654,9 +1654,19 @@ and ids and nothing a customer wrote: the log is kept for seven years, which
 is longer than the record the address came from, so copying it would quietly
 extend its retention.
 
-What remains of step 18 is the route over this, and the in-app half once
-there is somewhere to put a notification. The notification is what the
-single-column trade-off in docs/database.md relies on.
+The route over it is thin, as the refund route is, and sits under the order
+for the same reason: an order id is the only thing the dashboard has when a
+merchant opens a dispute, and a project id in the path would be a second
+claim to check against the first. It is a `GET` that writes an audit entry,
+which is unusual and deliberate — § Disputes gives a merchant one action
+under a deadline, and making them POST to read their own order's record
+would be ceremony in the way of it. Nothing about caching is declared
+because there is nothing to turn off: Next does not cache route handlers
+unless a `GET` opts in, and Cache Components is not enabled here.
+
+What remains of step 18 is the in-app half, once there is somewhere to put a
+notification. The notification is what the single-column trade-off in
+docs/database.md relies on.
 
 Three paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…` and `/api/v1/orders/{id}/refund`, and nothing
