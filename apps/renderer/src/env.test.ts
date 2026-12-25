@@ -37,4 +37,39 @@ describe("application environment", () => {
 
     expect(() => getEnv()).toThrow(/APP_URL/)
   })
+
+  it("requires a mail key, because the chargeback notice is sent from here", () => {
+    resetEnvForTesting()
+    vi.stubEnv("RESEND_API_KEY", undefined)
+
+    expect(() => getEnv()).toThrow(/RESEND_API_KEY/)
+  })
+
+  it("refuses an empty mail key", () => {
+    resetEnvForTesting()
+    vi.stubEnv("RESEND_API_KEY", "")
+
+    expect(() => getEnv()).toThrow(/RESEND_API_KEY/)
+  })
+
+  it("requires a sender address", () => {
+    resetEnvForTesting()
+    vi.stubEnv("EMAIL_FROM", undefined)
+
+    expect(() => getEnv()).toThrow(/EMAIL_FROM/)
+  })
+
+  it("refuses a sender that is not an address", () => {
+    resetEnvForTesting()
+    vi.stubEnv("EMAIL_FROM", "noreply")
+
+    expect(() => getEnv()).toThrow(/EMAIL_FROM/)
+  })
+
+  it("accepts the placeholder key a fresh clone has", () => {
+    resetEnvForTesting()
+    vi.stubEnv("RESEND_API_KEY", "re_test_replaceme")
+
+    expect(getEnv().RESEND_API_KEY).toBe("re_test_replaceme")
+  })
 })
