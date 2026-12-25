@@ -14,11 +14,24 @@ afterEach(() => {
 })
 
 describe("choosing a sender", () => {
-  it("writes to the log when there is no real key", () => {
-    // What a fresh clone has. Production cannot reach this branch: the
-    // environment schema rejects placeholders there.
-    expect(senderFor("re_test_replaceme", "a@b.test")).toBeDefined()
-    expect(senderFor("", "a@b.test")).toBeDefined()
+  it("writes to the log when the key is a placeholder", async () => {
+    // What a fresh clone has. Production cannot reach this branch, because
+    // `resendApiKey` refuses a key `sendsNoMail` answers true for.
+    const fetchMock = vi.fn()
+    vi.stubGlobal("fetch", fetchMock)
+
+    await senderFor("re_test_replaceme", "a@b.test").send(MESSAGE)
+
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("writes to the log when there is no key at all", async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal("fetch", fetchMock)
+
+    await senderFor("", "a@b.test").send(MESSAGE)
+
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it("sends for real when there is one", async () => {

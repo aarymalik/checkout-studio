@@ -1,6 +1,7 @@
 import {
   createEnv,
   NODE_ENVS,
+  resendApiKey,
   stripeConnectClientId,
   stripePublishableKey,
   stripeSecretKey,
@@ -54,8 +55,15 @@ const schema = z
      */
     AUTH_SESSION_SECRET: z.string().min(32),
 
-    /** Transactional email: verification and password reset only. */
-    RESEND_API_KEY: z.string().min(1),
+    /**
+     * Transactional email: verification and password reset only.
+     *
+     * Production may not carry the placeholder a fresh clone has. It would
+     * leave every new account unverifiable and every forgotten password
+     * unrecoverable, while the signed-in half of the product went on working
+     * — so startup refuses it rather than letting the log collect the mail.
+     */
+    RESEND_API_KEY: resendApiKey(nodeEnv),
     EMAIL_FROM: z.string().email(),
 
     STRIPE_SECRET_KEY: stripeSecretKey(nodeEnv),

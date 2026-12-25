@@ -1,5 +1,6 @@
 import { ping } from "@checkout-studio/cache"
 import { prisma } from "@checkout-studio/database"
+import { sendsNoMail } from "@checkout-studio/utils"
 import { getEnv } from "@/env"
 
 /**
@@ -51,8 +52,13 @@ export async function GET(): Promise<Response> {
      * is the mail path — and an environment that cannot send a verification
      * email can still serve every signed-in page, which is degraded rather
      * than unhealthy.
+     *
+     * Production never reports it: `resendApiKey` refuses a key `sendsNoMail`
+     * answers true for, so a deployment carrying one does not start. What is
+     * left is staging and a laptop, where it is worth saying out loud that
+     * the mail is going to the log.
      */
-    email: env.RESEND_API_KEY.includes("replaceme")
+    email: sendsNoMail(env.RESEND_API_KEY)
       ? { status: "degraded", latencyMs: 0, detail: "no key; mail is written to the log" }
       : { status: "healthy", latencyMs: 0 },
   }

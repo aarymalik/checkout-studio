@@ -1,6 +1,7 @@
 import "server-only"
 
 import { logger } from "@checkout-studio/observability"
+import { sendsNoMail } from "@checkout-studio/utils"
 
 /**
  * Transactional email: verification and password reset, and nothing else.
@@ -94,10 +95,10 @@ export function resendSender(apiKey: string, from: string): EmailSender {
  * The sender for this environment.
  *
  * A placeholder key means the log, which is what a fresh clone has. Production
- * cannot reach that branch: the environment schema rejects placeholders there.
+ * cannot reach that branch, because `resendApiKey` refuses a key that
+ * `sendsNoMail` answers true for — the same predicate asked here, so the
+ * guarantee and the branch it is about cannot drift apart.
  */
 export function senderFor(apiKey: string, from: string): EmailSender {
-  return apiKey.includes("replaceme") || apiKey.length === 0
-    ? loggingSender()
-    : resendSender(apiKey, from)
+  return sendsNoMail(apiKey) ? loggingSender() : resendSender(apiKey, from)
 }

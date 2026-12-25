@@ -30,6 +30,7 @@ export { securityHeaders } from "./security/headers"
 export type { SecurityHeaderOptions } from "./security/headers"
 export { slugify, uniqueSlug } from "./text/slug"
 export * from "./errors"
+export { resendApiKey, sendsNoMail } from "./validation/email"
 export {
   stripeConnectClientId,
   stripeSecretKey,
