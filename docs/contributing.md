@@ -189,7 +189,10 @@ DATABASE_URL                      Local PostgreSQL
 REDIS_URL                         Local Redis
 AUTH_SESSION_SECRET               Any long random string locally
 RESEND_API_KEY                    Without a real key, email goes to the log
-EMAIL_FROM                        The address verification mail comes from
+EMAIL_FROM                        The address our mail comes from. Both
+                                  applications read these two: the Studio for
+                                  verification and reset, the renderer for the
+                                  chargeback notice
 STRIPE_SECRET_KEY                 Test mode only (sk_test_…)
 NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
 STRIPE_WEBHOOK_SECRET             From `stripe listen`

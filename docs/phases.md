@@ -1562,11 +1562,19 @@ a zero, something too large for a Date — is read as no deadline rather than
 refused, since a wrong date would be worse than none and the alternative is
 failing a webhook row over a decoration.
 
-What remains of step 18 is sending it — which needs the renderer to hold a
-mail key it has never needed — then the in-app half once there is somewhere to put
-a notification, and the route presenting the evidence package. The
-notification is what the single-column trade-off in docs/database.md relies
-on.
+The renderer now holds that mail key, which is the one credential it carries
+that is not about taking a payment. The reason is where Stripe delivers: the
+event saying the money has been taken back arrives at the renderer's webhook
+endpoint, inside an `after` callback that has to finish on its own, and
+handing the message to the Studio would put a second service between a
+chargeback and the person who has days to answer it. Nothing a customer
+typed goes out over it — the recipient is the merchant's own account
+address — so it does not widen what a published checkout can leak.
+
+What remains of step 18 is the handler wiring lookup to wording to sender,
+then the in-app half once there is somewhere to put a notification, and the
+route presenting the evidence package. The notification is what the
+single-column trade-off in docs/database.md relies on.
 
 Three paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…` and `/api/v1/orders/{id}/refund`, and nothing

@@ -63,6 +63,29 @@ const schema = z
      */
     QUOTE_SIGNING_SECRET: z.string().min(32),
 
+    /**
+     * Transactional email: the chargeback notice, and nothing else.
+     *
+     * The one credential here that is not about taking a payment, and the
+     * reason is where Stripe delivers. § Disputes asks for the merchant to be
+     * told "immediately" that their money has been taken back, and the event
+     * that says so arrives at this application's webhook endpoint, inside an
+     * `after` callback that has to finish on its own. Handing the message to
+     * the Studio instead would put a second service — and a second thing that
+     * can be down — between a chargeback and the person who has days to
+     * answer it.
+     *
+     * Nothing a customer typed goes out over it. The recipient is the
+     * merchant's own account address, which is why this key being here does
+     * not widen what a published checkout can leak.
+     *
+     * A placeholder key writes the message to the log rather than sending it,
+     * which is what a fresh clone has and what `senderFor` decides. Only the
+     * shape is checked here, the same as the Studio checks.
+     */
+    RESEND_API_KEY: z.string().min(1),
+    EMAIL_FROM: z.string().email(),
+
     STRIPE_SECRET_KEY: stripeSecretKey(nodeEnv),
     NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: stripePublishableKey(nodeEnv),
     STRIPE_WEBHOOK_SECRET: stripeWebhookSecret,
