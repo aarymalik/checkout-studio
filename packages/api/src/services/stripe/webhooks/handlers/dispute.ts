@@ -2,6 +2,8 @@ import { orderRepository } from "@checkout-studio/database"
 import type { DisputeStatus } from "@checkout-studio/database"
 import { logger } from "@checkout-studio/observability"
 
+import type { EmailSender } from "../../../auth/email"
+import { disputeRaisedEmail } from "../../../orders/messages"
 import { retrieveDispute } from "../../disputes/retrieve"
 import type { StripeEvent } from "../event"
 import { objectIdIn } from "./payload"
@@ -18,6 +20,7 @@ import { objectIdIn } from "./payload"
  * retrieve it              the state it is in, never the payload's
  * find the order           by the payment being disputed
  * record                   a state, not a verb
+ * tell the merchant        only when the dispute is newly open
  * ```
  *
  * ## One handler for both events
@@ -49,11 +52,31 @@ import { objectIdIn } from "./payload"
  * one because guessing at it would write an invented state onto a
  * financial record, and being told is the whole point.
  *
- * ## Retrying is safe
+ * ## Who is told, and when
+ *
+ * The notice goes out on the recorded state rather than on the event, for the
+ * same reason the write does. A `created` redelivered after the dispute was
+ * won would otherwise send a merchant a deadline for something already
+ * settled, and a `closed` would announce a chargeback that is over. So
+ * `disputeStatus === "open"` is the condition, and it holds for exactly the
+ * deliveries where somebody still has evidence to file.
+ *
+ * `outcome === "recorded"` is asked as well, because `stale` wrote nothing. A
+ * delivery that arrived behind the one that settled the dispute has nothing
+ * to announce.
+ *
+ * ## Retrying is safe, and may tell somebody twice
  *
  * Everything before the write is a read, and the write sets a state rather
  * than moving one, so a delivery that failed halfway can run again from the
  * top and land in the same place.
+ *
+ * The email is not idempotent, and is sent last for that reason. A send that
+ * throws leaves the status written and the row failed, so a retry re-sends,
+ * and a merchant can be told twice about one chargeback. That is the
+ * direction worth erring in: the alternative is swallowing the failure, and a
+ * chargeback notice nobody receives is the thing this whole path exists to
+ * prevent.
  */
 
 /** Stripe's word for where a dispute stands, against an order's. */
@@ -70,6 +93,8 @@ const ORDER_STATUS: Readonly<Record<string, DisputeStatus>> = {
 export interface DisputeHandlerOptions {
   /** The platform's own key. Direct charges need no merchant's. */
   secretKey: string
+  /** How the merchant is told. Injected, because the key belongs to the app. */
+  email: EmailSender
 }
 
 export async function handleChargeDispute(
@@ -141,5 +166,95 @@ export async function handleChargeDispute(
     status,
     disputeStatus,
     outcome,
+  })
+
+  if (disputeStatus !== "open" || outcome !== "recorded") {
+    return
+  }
+
+  await tell(
+    {
+      disputeId,
+      intentId,
+      reason: retrieved.value.reason,
+      evidenceDueBy: retrieved.value.evidenceDueBy,
+    },
+    options.email,
+  )
+}
+
+/** What the notice is about, beyond what the order itself says. */
+interface Raised {
+  disputeId: string
+  intentId: string
+  reason: string
+  evidenceDueBy: Date | null
+}
+
+/**
+ * Tells the merchant, after the row already says it.
+ *
+ * Deliberately after. The status is the record and the email is how somebody
+ * hears about it, so an order is flagged whether or not the message goes —
+ * and if the message does not go, the row fails and says why, which is what a
+ * retry has to work from.
+ */
+async function tell(raised: Raised, email: EmailSender): Promise<void> {
+  const notice = await orderRepository.findDisputeNotice(raised.intentId)
+
+  if (notice === null) {
+    /*
+     * The write a moment ago proves a row was there, so this is a project
+     * disconnected or an order removed in between. Nothing to retry toward,
+     * and nothing a merchant can be told, so it is a line rather than a
+     * throw.
+     */
+    logger.warn("webhook.dispute.nobody_to_tell", { ...raised })
+
+    return
+  }
+
+  if (!notice.emailVerified) {
+    /*
+     * An unproven address is not a channel for somebody's chargeback. What
+     * this notice carries — what the project is called, what the customer
+     * paid, what they were called — is the merchant's own business, and an
+     * address nobody has proven may not be theirs.
+     *
+     * Near-always proven in practice: an account holding orders signed in to
+     * publish the checkout that took them. Near is not always.
+     */
+    logger.warn("webhook.dispute.address_unverified", { ...raised, orderId: notice.orderId })
+
+    return
+  }
+
+  const composed = disputeRaisedEmail({
+    projectName: notice.projectName,
+    pageTitle: notice.pageTitle,
+    orderId: notice.orderId,
+    currency: notice.currency,
+    total: notice.total,
+    amountRefunded: notice.amountRefunded,
+    reason: raised.reason,
+    evidenceDueBy: raised.evidenceDueBy,
+    fullName: notice.fullName,
+  })
+
+  await email.send({
+    to: notice.email,
+    subject: composed.subject,
+    text: composed.text,
+    html: composed.html,
+  })
+
+  /*
+   * The address is not logged. docs/security.md keeps one out of the logs,
+   * and the order it belongs to is enough to find whoever was written to.
+   */
+  logger.info("webhook.dispute.merchant_told", {
+    ...raised,
+    orderId: notice.orderId,
+    projectId: notice.projectId,
   })
 }

@@ -21,18 +21,30 @@ const OTHER = "test-webhook-secret-fedcba9876543210"
 
 const NOW = new Date("2026-06-15T12:00:00.000Z")
 
-const { projectsForAccount, record, dispatch, syncAccount, error, info, warn, deferred } =
-  vi.hoisted(() => ({
-    projectsForAccount: vi.fn(),
-    record: vi.fn(),
-    dispatch: vi.fn(),
-    syncAccount: vi.fn(),
-    error: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    /** Whatever the route handed to `after`, for a test to run when it likes. */
-    deferred: [] as (() => Promise<void> | void)[],
-  }))
+const {
+  projectsForAccount,
+  record,
+  dispatch,
+  syncAccount,
+  recordDispute,
+  findDisputeNotice,
+  error,
+  info,
+  warn,
+  deferred,
+} = vi.hoisted(() => ({
+  projectsForAccount: vi.fn(),
+  record: vi.fn(),
+  dispatch: vi.fn(),
+  syncAccount: vi.fn(),
+  recordDispute: vi.fn(),
+  findDisputeNotice: vi.fn(),
+  error: vi.fn(),
+  info: vi.fn(),
+  warn: vi.fn(),
+  /** Whatever the route handed to `after`, for a test to run when it likes. */
+  deferred: [] as (() => Promise<void> | void)[],
+}))
 
 vi.mock("next/server", () => ({
   after: (callback: () => Promise<void> | void) => {
@@ -56,6 +68,7 @@ async function runDeferred(): Promise<void> {
 vi.mock("@checkout-studio/database", () => ({
   stripeConnectionRepository: { projectsForAccount, syncAccount },
   webhookEventRepository: { record },
+  orderRepository: { recordDispute, findDisputeNotice },
 }))
 
 vi.mock("@checkout-studio/observability", async (importOriginal) => {
@@ -65,7 +78,12 @@ vi.mock("@checkout-studio/observability", async (importOriginal) => {
 })
 
 vi.mock("../../../../env", () => ({
-  getEnv: () => ({ STRIPE_WEBHOOK_SECRET: SECRET, STRIPE_SECRET_KEY: "sk_test_platform" }),
+  getEnv: () => ({
+    STRIPE_WEBHOOK_SECRET: SECRET,
+    STRIPE_SECRET_KEY: "sk_test_platform",
+    RESEND_API_KEY: "re_live_route",
+    EMAIL_FROM: "notices@example.test",
+  }),
 }))
 
 const { POST } = await import("./route")
@@ -224,6 +242,71 @@ describe("processing, once the response has gone", () => {
       "Bearer sk_test_platform",
     )
     expect(syncAccount).toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
+
+  it("binds the dispute handler to a sender built from this application's key", async () => {
+    /*
+     * The only place that can check it, for the reason above: by the time
+     * the dispatcher holds the handler, the sender is inside a closure. A
+     * package may not read the environment, so if the route did not build
+     * this, nothing would.
+     */
+    recordDispute.mockResolvedValue("recorded")
+    findDisputeNotice.mockResolvedValue({
+      orderId: "ord_1",
+      projectId: "prj_1",
+      projectName: "Pottery",
+      pageTitle: "Beginner's kiln",
+      email: "owner@example.test",
+      fullName: "Sam Rivers",
+      emailVerified: true,
+      currency: "gbp",
+      total: 10_000,
+      amountRefunded: 0,
+    })
+
+    const fetchMock = vi.fn((url: string) =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify(
+            url.startsWith("https://api.stripe.com")
+              ? {
+                  id: "dp_1",
+                  payment_intent: "pi_1",
+                  reason: "fraudulent",
+                  status: "needs_response",
+                }
+              : {},
+          ),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    await POST(delivery(JSON.stringify(EVENT)))
+    await runDeferred()
+
+    const [, handlers] = dispatch.mock.calls[0] as [StripeEvent, WebhookHandlers]
+    await handlers["charge.dispute.created"]?.({
+      ...EVENT,
+      type: "charge.dispute.created",
+      payload: { data: { object: { id: "dp_1" } } },
+    })
+
+    const sent = fetchMock.mock.calls.find(([url]) => url === "https://api.resend.com/emails")
+
+    expect(sent).toBeDefined()
+
+    const [, init] = sent as unknown as [string, RequestInit]
+
+    expect((init.headers as Record<string, string>)["authorization"]).toBe("Bearer re_live_route")
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      from: "notices@example.test",
+      to: "owner@example.test",
+    })
+
     vi.unstubAllGlobals()
   })
 
