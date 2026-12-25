@@ -1,6 +1,7 @@
 import type * as ObservabilityModule from "@checkout-studio/observability"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import type { EmailSender } from "../../../auth/email"
 import type { StripeEvent } from "../event"
 
 /**
@@ -27,22 +28,41 @@ const DISPUTE = {
   status: "needs_response",
 }
 
-const { recordDispute, info } = vi.hoisted(() => ({
+/** The merchant, as `findDisputeNotice` describes them. */
+const NOTICE = {
+  orderId: "ord_1",
+  projectId: "prj_1",
+  projectName: "Pottery",
+  pageTitle: "Beginner's kiln",
+  email: "owner@example.test",
+  fullName: "Sam Rivers",
+  emailVerified: true,
+  currency: "gbp",
+  total: 10_000,
+  amountRefunded: 0,
+}
+
+const { recordDispute, findDisputeNotice, info, warn } = vi.hoisted(() => ({
   recordDispute: vi.fn(),
+  findDisputeNotice: vi.fn(),
   info: vi.fn(),
+  warn: vi.fn(),
 }))
 
 vi.mock("@checkout-studio/database", () => ({
-  orderRepository: { recordDispute },
+  orderRepository: { recordDispute, findDisputeNotice },
 }))
 
 vi.mock("@checkout-studio/observability", async (importOriginal) => {
   const actual = await importOriginal<typeof ObservabilityModule>()
 
-  return { ...actual, logger: { ...actual.logger, info } }
+  return { ...actual, logger: { ...actual.logger, info, warn } }
 })
 
 const { handleChargeDispute } = await import("./dispute")
+const { recordingSender } = await import("../../../auth/email")
+
+let mail: ReturnType<typeof recordingSender>
 
 const fetchMock = vi.fn()
 
@@ -67,8 +87,8 @@ function event(overrides: Partial<StripeEvent> = {}): StripeEvent {
   }
 }
 
-function run(overrides: Partial<StripeEvent> = {}): Promise<void> {
-  return handleChargeDispute(event(overrides), { secretKey: KEY })
+function run(overrides: Partial<StripeEvent> = {}, email: EmailSender = mail): Promise<void> {
+  return handleChargeDispute(event(overrides), { secretKey: KEY, email })
 }
 
 beforeEach(() => {
@@ -76,6 +96,8 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock)
   answers(DISPUTE)
   recordDispute.mockResolvedValue("recorded")
+  findDisputeNotice.mockResolvedValue(NOTICE)
+  mail = recordingSender()
 })
 
 afterEach(() => {
@@ -243,6 +265,177 @@ describe("a dispute that changes nothing", () => {
     answers({ ...DISPUTE, payment_intent: null, status: "something_new" })
 
     await expect(run()).resolves.toBeUndefined()
+  })
+})
+
+describe("telling the merchant", () => {
+  it("writes to the address on the account that holds the order", async () => {
+    await run()
+
+    expect(mail.sent).toHaveLength(1)
+    expect(mail.sent[0]?.to).toBe("owner@example.test")
+  })
+
+  it("looks the merchant up by the payment, as the order is keyed", async () => {
+    await run()
+
+    expect(findDisputeNotice).toHaveBeenCalledWith("pi_1")
+  })
+
+  it("says what was disputed, and by when it must be answered", async () => {
+    answers({
+      ...DISPUTE,
+      evidence_details: { due_by: 1_798_761_540, has_evidence: false, past_due: false },
+    })
+
+    await run()
+
+    expect(mail.sent[0]?.subject).toBe(
+      "A payment on Pottery has been disputed — respond by 31 December 2026",
+    )
+  })
+
+  it("composes from the order rather than from the event", async () => {
+    await run()
+
+    const body = mail.sent[0]?.text ?? ""
+
+    expect(body).toContain("Beginner's kiln")
+    expect(body).toContain("Sam Rivers")
+    expect(body).toContain("ord_1")
+    expect(body).toContain("£100.00")
+  })
+
+  it("carries Stripe's own word for why, as the message renders it", async () => {
+    answers({ ...DISPUTE, reason: "product_not_received" })
+
+    await run()
+
+    expect(mail.sent[0]?.text).toContain("Reason given: product not received")
+  })
+
+  it("says who was told, without putting the address in the log", async () => {
+    await run()
+
+    expect(info).toHaveBeenCalledWith("webhook.dispute.merchant_told", {
+      disputeId: "dp_1",
+      intentId: "pi_1",
+      reason: "fraudulent",
+      evidenceDueBy: null,
+      orderId: "ord_1",
+      projectId: "prj_1",
+    })
+
+    const logged = JSON.stringify(info.mock.calls)
+
+    expect(logged).not.toContain("owner@example.test")
+  })
+
+  it("tells them on a `closed` that reports a dispute still open", async () => {
+    // Keyed on the state, not on the name of the event that woke us.
+    await run({ type: "charge.dispute.closed" })
+
+    expect(mail.sent).toHaveLength(1)
+  })
+})
+
+describe("when nobody is told", () => {
+  it("says nothing about a dispute that has already been settled", async () => {
+    // A `created` redelivered late. Announcing a deadline for something
+    // already lost is worse than saying nothing.
+    answers({ ...DISPUTE, status: "lost" })
+
+    await run()
+
+    expect(mail.sent).toHaveLength(0)
+    expect(findDisputeNotice).not.toHaveBeenCalled()
+  })
+
+  it("says nothing when an inquiry closed without becoming a dispute", async () => {
+    answers({ ...DISPUTE, status: "warning_closed" })
+
+    await run()
+
+    expect(mail.sent).toHaveLength(0)
+  })
+
+  it("says nothing about a delivery that wrote nothing", async () => {
+    recordDispute.mockResolvedValue("stale")
+
+    await run()
+
+    expect(mail.sent).toHaveLength(0)
+    expect(findDisputeNotice).not.toHaveBeenCalled()
+  })
+
+  it("says nothing about a payment we made no order for", async () => {
+    recordDispute.mockResolvedValue("unknown")
+
+    await run()
+
+    expect(mail.sent).toHaveLength(0)
+  })
+
+  it("refuses an address nobody has proven", async () => {
+    /*
+     * What this notice carries is the merchant's own business — what the
+     * project is called, what somebody paid, what they were called — and an
+     * address nobody has proven may not be theirs.
+     */
+    findDisputeNotice.mockResolvedValue({ ...NOTICE, emailVerified: false })
+
+    await run()
+
+    expect(mail.sent).toHaveLength(0)
+    expect(warn).toHaveBeenCalledWith("webhook.dispute.address_unverified", {
+      disputeId: "dp_1",
+      intentId: "pi_1",
+      reason: "fraudulent",
+      evidenceDueBy: null,
+      orderId: "ord_1",
+    })
+  })
+
+  it("does not fail the row when the order went away underneath it", async () => {
+    // The write a moment ago proves a row was there. Nothing to retry
+    // toward, so it is a line rather than a throw.
+    findDisputeNotice.mockResolvedValue(null)
+
+    await expect(run()).resolves.toBeUndefined()
+
+    expect(mail.sent).toHaveLength(0)
+    expect(warn).toHaveBeenCalledWith("webhook.dispute.nobody_to_tell", {
+      disputeId: "dp_1",
+      intentId: "pi_1",
+      reason: "fraudulent",
+      evidenceDueBy: null,
+    })
+  })
+})
+
+describe("a notice that could not be sent", () => {
+  const refusing: EmailSender = {
+    send: () => Promise.reject(new Error("Resend refused the message: 500")),
+  }
+
+  it("fails the row, so a retry can tell them", async () => {
+    // Not swallowed: a chargeback notice nobody receives is the thing this
+    // path exists to prevent. A retry may tell them twice, which is the
+    // direction worth erring in.
+    await expect(run({}, refusing)).rejects.toThrow("Resend refused the message: 500")
+  })
+
+  it("leaves the order flagged anyway, because the status is the record", async () => {
+    await expect(run({}, refusing)).rejects.toThrow()
+
+    expect(recordDispute).toHaveBeenCalledWith({
+      stripePaymentIntentId: "pi_1",
+      disputeStatus: "open",
+    })
+    expect(info).toHaveBeenCalledWith(
+      "webhook.dispute.handled",
+      expect.objectContaining({ outcome: "recorded" }),
+    )
   })
 })
 

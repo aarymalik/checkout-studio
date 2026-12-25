@@ -1594,10 +1594,41 @@ What that leaves of the health endpoint is staging and a laptop. Production
 never reports mail as degraded any more, because a deployment that would
 have does not start.
 
-What remains of step 18 is the handler wiring lookup to wording to sender,
-then the in-app half once there is somewhere to put a notification, and the
-route presenting the evidence package. The notification is what the
-single-column trade-off in docs/database.md relies on.
+The handler now wires the three together, and what decides whether a
+merchant hears is the state the dispute turned out to be in, not the event
+that woke us — the same rule the write follows, for the same reason. A
+`created` redelivered after the dispute was won would otherwise send
+somebody a deadline for something already settled, and a `closed` would
+announce a chargeback that is over. `disputeStatus === "open"` holds for
+exactly the deliveries where there is still evidence to file, and
+`outcome === "recorded"` is asked alongside it because a `stale` delivery
+wrote nothing and so has nothing to announce.
+
+The notice goes out last, after the row already says it. The status is the
+record and the email is how somebody hears about it, so an order is flagged
+whether or not the message goes. A send that throws leaves the status
+written and the row failed, which is what a retry works from — and a retry
+re-sends, so a merchant can be told twice about one chargeback. That is the
+direction worth erring in: the alternative is swallowing the failure, and a
+chargeback notice nobody receives is what this whole path exists to prevent.
+
+Two endings tell nobody and fail nothing. A notice that comes back null is a
+project disconnected or an order removed between the write and the read,
+with nothing to retry toward. An address nobody has proven is not a channel
+for somebody's chargeback — what the notice carries is the merchant's own
+business, and an unproven address may not be theirs — so it is logged and
+left. Near-always proven in practice, as `findDisputeNotice` says, and near
+is not always.
+
+The sender is built in the route, because the credential is the
+application's and a package may not read the environment. That also makes
+the route the only place the binding can be checked: by the time the
+dispatcher holds the handler, the sender is inside a closure.
+
+What remains of step 18 is the in-app half, once there is somewhere to put a
+notification, and the route presenting the evidence package. The
+notification is what the single-column trade-off in docs/database.md relies
+on.
 
 Three paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…` and `/api/v1/orders/{id}/refund`, and nothing
