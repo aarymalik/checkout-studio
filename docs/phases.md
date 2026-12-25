@@ -1571,6 +1571,29 @@ chargeback and the person who has days to answer it. Nothing a customer
 typed goes out over it — the recipient is the merchant's own account
 address — so it does not widen what a published checkout can leak.
 
+Holding the key exposed a claim that was not true. `senderFor` said
+production could not reach its logging branch "because the environment schema
+rejects placeholders there", and nothing rejected them — not `createEnv`, not
+either application's schema. A deployment carrying `re_test_replaceme` would
+have written its mail to the log while every page went on serving, which is
+the kind of mistake that survives a deploy. `resendApiKey` in packages/utils
+now makes the claim true, built the way `stripeSecretKey` already is: the
+same trade in the other direction, a live key refused outside production
+against a dead one refused inside it.
+
+The predicate is shared rather than repeated. `sendsNoMail` has three
+readers — the schema refuses it in production, `senderFor` chooses the sender
+by it, and the Studio's deep health endpoint reports it as degraded — and two
+of those are a safety claim about the third, so a second copy of the
+condition would be a second copy of the guarantee. It matches the marker as a
+substring, which means a real key containing it would be refused; nine
+lowercase characters in a key of about thirty, and the cost is a deployment
+that refuses to start with the variable named.
+
+What that leaves of the health endpoint is staging and a laptop. Production
+never reports mail as degraded any more, because a deployment that would
+have does not start.
+
 What remains of step 18 is the handler wiring lookup to wording to sender,
 then the in-app half once there is somewhere to put a notification, and the
 route presenting the evidence package. The notification is what the

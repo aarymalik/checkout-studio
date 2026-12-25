@@ -37,4 +37,37 @@ describe("application environment", () => {
 
     expect(() => getEnv()).toThrow(/APP_URL/)
   })
+
+  it("accepts the placeholder mail key a fresh clone has", () => {
+    resetEnvForTesting()
+    vi.stubEnv("RESEND_API_KEY", "re_test_replaceme")
+
+    expect(getEnv().RESEND_API_KEY).toBe("re_test_replaceme")
+  })
+
+  /*
+   * A fresh module, because `nodeEnv` is read once at module scope — the same
+   * reason the Stripe keys cannot be tested this way from here. Proves the
+   * wiring rather than the rule: what the rule does is `resendApiKey`'s own
+   * test, in packages/utils.
+   */
+  it("refuses the placeholder mail key in production", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("RESEND_API_KEY", "re_test_replaceme")
+    vi.resetModules()
+
+    const fresh = await import("./env")
+
+    expect(() => fresh.getEnv()).toThrow(/RESEND_API_KEY/)
+  })
+
+  it("accepts a real mail key in production", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("RESEND_API_KEY", "re_live_abc123")
+    vi.resetModules()
+
+    const fresh = await import("./env")
+
+    expect(fresh.getEnv().RESEND_API_KEY).toBe("re_live_abc123")
+  })
 })

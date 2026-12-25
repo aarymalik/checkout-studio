@@ -1,6 +1,7 @@
 import {
   createEnv,
   NODE_ENVS,
+  resendApiKey,
   stripePublishableKey,
   stripeSecretKey,
   stripeWebhookSecret,
@@ -80,10 +81,11 @@ const schema = z
      * not widen what a published checkout can leak.
      *
      * A placeholder key writes the message to the log rather than sending it,
-     * which is what a fresh clone has and what `senderFor` decides. Only the
-     * shape is checked here, the same as the Studio checks.
+     * which is what a fresh clone has and what `senderFor` decides. Production
+     * may not carry one: a chargeback notice nobody receives is worse than a
+     * deployment that refuses to start.
      */
-    RESEND_API_KEY: z.string().min(1),
+    RESEND_API_KEY: resendApiKey(nodeEnv),
     EMAIL_FROM: z.string().email(),
 
     STRIPE_SECRET_KEY: stripeSecretKey(nodeEnv),

@@ -188,7 +188,9 @@ follows it. `PORT` still wins where it is set, for a platform that assigns one.
 DATABASE_URL                      Local PostgreSQL
 REDIS_URL                         Local Redis
 AUTH_SESSION_SECRET               Any long random string locally
-RESEND_API_KEY                    Without a real key, email goes to the log
+RESEND_API_KEY                    Without a real key, email goes to the log.
+                                  Production refuses the placeholder rather
+                                  than quietly doing that
 EMAIL_FROM                        The address our mail comes from. Both
                                   applications read these two: the Studio for
                                   verification and reset, the renderer for the
