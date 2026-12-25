@@ -791,6 +791,24 @@ Refused by Stripe → `REFUND_REFUSED`: 422 carrying Stripe's own sentence when 
 
 ---
 
+## Dispute Evidence
+
+GET
+
+```
+/orders/{id}/evidence
+```
+
+Everything a merchant needs to answer a chargeback, in one answer: the order and what was paid, when the customer paid and from where, each line of what they bought, what they submitted, and the published revision exactly as it was rendered at purchase time — `schema`, `theme`, `symbols`, and the schema and renderer versions that reproduce it. See [stripe-integration.md](./stripe-integration.md) § Disputes.
+
+Nothing is required of the dispute. An order nobody has disputed answers too, because an inquiry can be answered before the webhook that flags the order has landed; `disputeStatus` comes back in the package so the caller can say what state it is in.
+
+Only the owner of the project the order belongs to may call it. Anyone else gets the same 404 as a caller naming an order that does not exist.
+
+Reading it writes an audit entry — `order.dispute.evidence_assembled`, naming who looked, which revision, and nothing the customer wrote. It is the one read in this API that is audited, and the entry cannot withhold the answer: a merchant locked out of their own evidence by an audit write is worse than an entry that is missing.
+
+---
+
 # Stripe
 
 The full payment architecture — Connect onboarding, the pricing engine, webhook verification, and order creation — is defined in [stripe-integration.md](./stripe-integration.md).
