@@ -149,10 +149,30 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks()
 
-  // As refund.test.ts explains: an order points at a revision with a
-  // required foreign key, and every other api test starts by deleting
-  // revisions. Left behind, these fail the next file rather than this one.
+  /*
+   * Everything this file made goes before it ends, not only before each of
+   * its tests.
+   *
+   * What is left behind outlives the run: the next one begins with
+   * accounts.test.ts deleting users, and a user cannot go while anything
+   * still points at them. The audit entry is the one that matters, because
+   * that table is append-only and so nothing else deletes it — a single row
+   * naming an actor fails two hundred tests in a file that did nothing
+   * wrong, saying only "foreign key constraint violated".
+   *
+   * Deleted in the order the keys point, which is why both triggers come
+   * off: the append-only migration forbids a delete on either table.
+   */
+  await prisma.$executeRawUnsafe(`ALTER TABLE "AuditLog" DISABLE TRIGGER USER`)
+  await prisma.auditLog.deleteMany({})
+  await prisma.$executeRawUnsafe(`ALTER TABLE "AuditLog" ENABLE TRIGGER USER`)
   await prisma.order.deleteMany({})
+  await prisma.$executeRawUnsafe(`ALTER TABLE "Revision" DISABLE TRIGGER USER`)
+  await prisma.revision.deleteMany({})
+  await prisma.$executeRawUnsafe(`ALTER TABLE "Revision" ENABLE TRIGGER USER`)
+  await prisma.page.deleteMany({})
+  await prisma.project.deleteMany({})
+  await prisma.user.deleteMany({})
 })
 
 describe("the package a merchant can answer with", () => {
