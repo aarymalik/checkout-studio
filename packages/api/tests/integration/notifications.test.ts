@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { notificationRepository, prisma } from "@checkout-studio/database"
 
 import { listNotifications } from "../../src/services/notifications/list"
+import { markNotificationsRead } from "../../src/services/notifications/read"
 
 /**
  * What one person has been told.
@@ -119,5 +120,67 @@ describe("what one person has been told", () => {
       readAt: null,
       createdAt: expect.any(Date) as Date,
     })
+  })
+})
+
+describe("marking them read", () => {
+  it("answers with how many moved and what is left", async () => {
+    await someNotices(userId, 3)
+
+    const ids = (await notificationRepository.listFor(userId)).map((n) => n.id)
+
+    expect(await markNotificationsRead({ userId }, ids.slice(0, 2))).toStrictEqual({
+      read: 2,
+      unread: 1,
+    })
+  })
+
+  it("counts what is left after the write, not before it", async () => {
+    await someNotices(userId, 2)
+
+    const ids = (await notificationRepository.listFor(userId)).map((n) => n.id)
+
+    expect(await markNotificationsRead({ userId }, ids)).toStrictEqual({ read: 2, unread: 0 })
+  })
+
+  it("reports no movement when they had already been read", async () => {
+    // Another tab got there first. Ordinary, and information a bare success
+    // would have thrown away.
+    await someNotices(userId, 1)
+
+    const ids = (await notificationRepository.listFor(userId)).map((n) => n.id)
+
+    await markNotificationsRead({ userId }, ids)
+
+    expect(await markNotificationsRead({ userId }, ids)).toStrictEqual({ read: 0, unread: 0 })
+  })
+
+  it("moves nothing of somebody else's, and says so", async () => {
+    const other = await aUser()
+
+    await someNotices(other, 1)
+
+    const theirs = (await notificationRepository.listFor(other)).map((n) => n.id)
+
+    expect(await markNotificationsRead({ userId }, theirs)).toStrictEqual({ read: 0, unread: 0 })
+    expect(await notificationRepository.countUnread(other)).toBe(1)
+  })
+
+  it("leaves the list showing them, now read", async () => {
+    /*
+     * Marking one read does not remove it. A panel that dropped a notice the
+     * moment somebody looked at it is the thing `listFor` deliberately avoids.
+     */
+    await someNotices(userId, 1)
+
+    const ids = (await notificationRepository.listFor(userId)).map((n) => n.id)
+
+    await markNotificationsRead({ userId }, ids)
+
+    const answer = await listNotifications({ userId })
+
+    expect(answer.notifications).toHaveLength(1)
+    expect(answer.notifications[0]?.readAt).not.toBeNull()
+    expect(answer.unread).toBe(0)
   })
 })

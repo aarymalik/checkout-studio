@@ -811,6 +811,27 @@ See [database.md](./database.md) § Notification for what writes them.
 
 ---
 
+## Mark Notifications Read
+
+POST
+
+```
+/notifications/read
+   { ids: string[] }
+```
+
+At least one id and at most a hundred. Marking nothing read is a request nobody means to make, and the ceiling matches the list these ids come from — a panel is served fifty and can never have more than fifty to mark, so it keeps an unbounded `IN` out of the database rather than limiting anybody.
+
+By id rather than by "everything up to now". A panel knows exactly which notices it put on the screen, and a cutoff would quietly swallow one that arrived while somebody was reading.
+
+Answers `{ read, unread }`. `read` is how many were unread and now are not; `unread` is what is left, counted after the write, which is what the badge becomes — so a panel needs no second request for the thing this one just changed.
+
+The two can disagree, and that is ordinary: marking four and being told two means two had already been read in another tab. A notice belonging to another account moves nothing and is reported as nothing moved, which is also the answer for an id that does not exist.
+
+Already-read notices are left alone rather than restamped. When one was _first_ read is the only thing that timestamp is for.
+
+---
+
 ## Dispute Evidence
 
 GET

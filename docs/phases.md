@@ -1717,7 +1717,25 @@ Paging is deliberately absent. A limit rather than a cursor, because nothing
 yet asks for the screenful after the first — it is a field on this call when
 something does.
 
-What remains of step 18 is marking one read.
+Marking read is by id rather than by "everything up to now". A panel knows
+exactly which notices it put on the screen, and a cutoff would quietly
+swallow one that arrived while somebody was reading — the one case where
+being told twice is no help, because there is nothing left to be told by.
+
+The recipient is in the `WHERE` rather than checked first, so another
+account's id moves nothing and says nothing about whether it exists, and two
+panels open at once cannot interleave a check and a write. Already-read
+notices are left alone for the same reason the column exists: when one was
+first read is the only thing it records.
+
+What comes back is how many moved and what is left unread, counted after the
+write rather than subtracted — a notice that arrived in between is then
+included, which is the answer a badge wants. The two counts disagreeing is
+ordinary: marking four and being told two means another tab got there first,
+which a bare success would have thrown away.
+
+That completes step 18. Both halves of § Disputes' notice are sent, the
+evidence package is served, and the notice can be read and dismissed.
 
 Three paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…` and `/api/v1/orders/{id}/refund`, and nothing
