@@ -64,6 +64,37 @@ export interface ReceivedWebhook {
  */
 const REASON_LIMIT = 500
 
+/**
+ * How long to wait before each retry, in seconds.
+ *
+ * stripe-integration.md § Retry & Backlog wants our failures retried
+ * "independently, so a transient database error does not depend on Stripe
+ * retrying". The first two entries are for exactly that: a deadlock or a
+ * dropped connection is usually over in a minute. The tail is for the
+ * failures that are not transient at all — a merchant's Stripe account
+ * refusing a read, a bug shipped at five o'clock — where trying every minute
+ * for a day only fills the log.
+ *
+ * Eight waits, so nine attempts in all — the first, then eight retries —
+ * spanning about forty-six hours. That sits just inside the three days Stripe
+ * keeps retrying. Overrunning it would leave us trying alone, after the
+ * delivery Stripe gave up on, which is the window where nobody is watching.
+ */
+const BACKOFF_SECONDS = [60, 300, 900, 3_600, 10_800, 21_600, 43_200, 86_400] as const
+
+/**
+ * When the nth failure should be tried again, or null if it should not.
+ *
+ * `attempts` is the count *after* this failure, so the first failure asks for
+ * entry zero. Past the end of the schedule there is no next attempt, and the
+ * caller writes `abandoned` instead.
+ */
+function nextAttempt(attempts: number, now: Date): Date | null {
+  const wait = BACKOFF_SECONDS[attempts - 1]
+
+  return wait === undefined ? null : new Date(now.getTime() + wait * 1_000)
+}
+
 export const webhookEventRepository = {
   /**
    * Writes a delivery down, unless it is one we already have.
@@ -108,7 +139,9 @@ export const webhookEventRepository = {
    * `attempts` counts attempts, and a success is one of them, so the first
    * time through leaves a 1. `lastError` is cleared, because a row that
    * succeeded on its second try describing the failure of its first reads
-   * as though it is still broken.
+   * as though it is still broken. `nextAttemptAt` goes for the same reason
+   * and one more: a due date left on a processed row is work the retry
+   * worker would pick up and do again.
    *
    * Throws if the row is gone. An event we just processed and can no longer
    * find is not something to carry on from quietly.
@@ -120,13 +153,14 @@ export const webhookEventRepository = {
         status: "processed",
         processedAt: now,
         lastError: null,
+        nextAttemptAt: null,
         attempts: { increment: 1 },
       },
     })
   },
 
   /**
-   * Records that processing failed, and why.
+   * Records that processing failed, why, and when to try again.
    *
    * `processedAt` stays null. It says when this event was dealt with, and a
    * failure has not dealt with it — the retry that eventually succeeds is
@@ -137,15 +171,40 @@ export const webhookEventRepository = {
    * a retry reads as "never processed" and tries again. That is the right
    * answer: what makes a second attempt safe is idempotent order creation,
    * not a counter written before the work.
+   *
+   * ## The schedule is decided here
+   *
+   * Two statements rather than one, because the delay depends on how many
+   * attempts there have now been and only the database knows that. The read
+   * is of the row we are about to write, inside the same transaction, so
+   * nothing can slip between them — and a second process failing the same
+   * event waits for the lock rather than reading a stale count.
+   *
+   * Running out of schedule writes `abandoned` with no next attempt. That is
+   * a status of its own so that whoever is reading this table does not have
+   * to infer "we have stopped trying" from a null, and so a count of them is
+   * an alert rather than a query nobody thought to write.
    */
-  async markFailed(stripeEventId: string, reason: string): Promise<void> {
-    await prisma.webhookEvent.update({
-      where: { stripeEventId },
-      data: {
-        status: "failed",
-        lastError: reason.slice(0, REASON_LIMIT),
-        attempts: { increment: 1 },
-      },
+  async markFailed(stripeEventId: string, reason: string, now = new Date()): Promise<void> {
+    await prisma.$transaction(async (tx) => {
+      const row = await tx.webhookEvent.update({
+        where: { stripeEventId },
+        data: {
+          lastError: reason.slice(0, REASON_LIMIT),
+          attempts: { increment: 1 },
+        },
+        select: { attempts: true },
+      })
+
+      const due = nextAttempt(row.attempts, now)
+
+      await tx.webhookEvent.update({
+        where: { stripeEventId },
+        data: {
+          status: due === null ? "abandoned" : "failed",
+          nextAttemptAt: due,
+        },
+      })
     })
   },
 }
