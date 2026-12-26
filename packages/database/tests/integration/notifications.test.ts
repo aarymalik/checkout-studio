@@ -262,6 +262,104 @@ describe("how many are unread", () => {
   })
 })
 
+describe("marking them read", () => {
+  it("marks the ones it was given and answers how many moved", async () => {
+    const userId = await aUser()
+
+    const one = await notificationRepository.create({ userId, kind: "order.disputed" })
+    const two = await notificationRepository.create({ userId, kind: "order.disputed" })
+
+    expect(await notificationRepository.markRead(userId, [one, two])).toBe(2)
+    expect(await notificationRepository.countUnread(userId)).toBe(0)
+  })
+
+  it("leaves alone the ones it was not given", async () => {
+    const userId = await aUser()
+
+    const marked = await notificationRepository.create({ userId, kind: "order.disputed" })
+    const left = await notificationRepository.create({ userId, kind: "order.disputed" })
+
+    await notificationRepository.markRead(userId, [marked])
+
+    expect((await prisma.notification.findUniqueOrThrow({ where: { id: left } })).readAt).toBeNull()
+  })
+
+  it("dates them, which is what readAt is for", async () => {
+    const userId = await aUser()
+    const before = new Date()
+
+    const id = await notificationRepository.create({ userId, kind: "order.disputed" })
+
+    await notificationRepository.markRead(userId, [id])
+
+    const readAt = (await prisma.notification.findUniqueOrThrow({ where: { id } })).readAt
+
+    expect(readAt).not.toBeNull()
+    expect(readAt?.getTime()).toBeGreaterThanOrEqual(before.getTime() - 1_000)
+  })
+
+  it("does not restamp one that was already read", async () => {
+    /*
+     * When it was *first* read is the only thing the timestamp is for, so a
+     * second request naming it again must not move it.
+     */
+    const userId = await aUser()
+
+    const id = await notificationRepository.create({ userId, kind: "order.disputed" })
+    const first = new Date("2026-01-01T00:00:00.000Z")
+
+    await prisma.notification.update({ where: { id }, data: { readAt: first } })
+
+    expect(await notificationRepository.markRead(userId, [id])).toBe(0)
+    expect((await prisma.notification.findUniqueOrThrow({ where: { id } })).readAt).toStrictEqual(
+      first,
+    )
+  })
+
+  it("counts what moved rather than what it was asked about", async () => {
+    // A panel told two when it asked about three can tell that one had
+    // already been read somewhere else.
+    const userId = await aUser()
+
+    const already = await notificationRepository.create({ userId, kind: "order.disputed" })
+    const fresh = await notificationRepository.create({ userId, kind: "order.disputed" })
+
+    await notificationRepository.markRead(userId, [already])
+
+    expect(await notificationRepository.markRead(userId, [already, fresh, "ntf_nothing"])).toBe(1)
+  })
+
+  it("moves nothing of somebody else's", async () => {
+    /*
+     * The recipient is in the WHERE rather than checked first, so another
+     * account's id moves nothing and says nothing about whether it exists.
+     */
+    const [one, other] = [await aUser(), await aUser()]
+
+    const theirs = await notificationRepository.create({ userId: other, kind: "order.disputed" })
+
+    expect(await notificationRepository.markRead(one, [theirs])).toBe(0)
+    expect(
+      (await prisma.notification.findUniqueOrThrow({ where: { id: theirs } })).readAt,
+    ).toBeNull()
+  })
+
+  it("moves nothing for an id that does not exist", async () => {
+    const userId = await aUser()
+
+    expect(await notificationRepository.markRead(userId, ["ntf_nothing"])).toBe(0)
+  })
+
+  it("moves nothing when given nothing", async () => {
+    const userId = await aUser()
+
+    await notificationRepository.create({ userId, kind: "order.disputed" })
+
+    expect(await notificationRepository.markRead(userId, [])).toBe(0)
+    expect(await notificationRepository.countUnread(userId)).toBe(1)
+  })
+})
+
 describe("what a notice outlives", () => {
   it("survives the project it happened under", async () => {
     /*

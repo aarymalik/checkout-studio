@@ -955,7 +955,7 @@ Deliberately generic. Disputes are the first caller and not the only one in pros
 
 `metadata` defaults to an empty object rather than null, because a reader indexes into it and "no facts" is an empty set of them.
 
-`readAt` null is unread. Two indexes carry the two questions a panel asks: `(userId, createdAt)` for the list, read backwards for newest-first, and `(userId, readAt)` for the unread count a badge wants on every page.
+`readAt` null is unread, and it is written once: marking a notice read again leaves the first timestamp standing, because when it was _first_ read is the only thing the column is for. Two indexes carry the two questions a panel asks: `(userId, createdAt)` for the list, read backwards for newest-first, and `(userId, readAt)` for the unread count a badge wants on every page.
 
 This is what the single-column trade-off on `Order.disputeStatus` above relies on: one column cannot hold two disputes, so a second dispute raised after a first was settled leaves the row carrying the first one's outcome, and the merchant is told about the new one through a notice rather than by the column.
 

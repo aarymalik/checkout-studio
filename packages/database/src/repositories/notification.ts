@@ -133,4 +133,29 @@ export const notificationRepository = {
   async countUnread(userId: string): Promise<number> {
     return prisma.notification.count({ where: { userId, readAt: null } })
   },
+
+  /**
+   * Marks notices read, and answers how many moved.
+   *
+   * The recipient is in the `WHERE` rather than checked first, so an id
+   * belonging to somebody else moves nothing and says nothing about whether
+   * it exists. One statement, so two panels open at once cannot interleave a
+   * check and a write.
+   *
+   * Already-read notices are left alone, which is why `readAt` is null in the
+   * `WHERE` as well. Re-reading one would otherwise restamp it, and when it
+   * was *first* read is the only thing that timestamp is for.
+   *
+   * The count is what moved, not what was asked about. A panel that marked
+   * four and is told two can tell that something had already been read
+   * elsewhere, which a bare success could not.
+   */
+  async markRead(userId: string, ids: readonly string[]): Promise<number> {
+    const { count } = await prisma.notification.updateMany({
+      where: { userId, readAt: null, id: { in: [...ids] } },
+      data: { readAt: new Date() },
+    })
+
+    return count
+  },
 }
