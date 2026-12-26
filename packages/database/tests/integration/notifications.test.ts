@@ -127,6 +127,141 @@ describe("recording a notice", () => {
   })
 })
 
+describe("reading them back", () => {
+  it("gives one person's notices, newest first", async () => {
+    const userId = await aUser()
+
+    const first = await notificationRepository.create({ userId, kind: "order.disputed" })
+    const second = await notificationRepository.create({ userId, kind: "order.disputed" })
+
+    /*
+     * Both rows are written in the same millisecond often enough that
+     * `createdAt` alone cannot order them, so the second is dated forward.
+     * What is under test is the ordering, not the clock's resolution.
+     */
+    await prisma.notification.update({
+      where: { id: second },
+      data: { createdAt: new Date(Date.now() + 1_000) },
+    })
+
+    expect((await notificationRepository.listFor(userId)).map((n) => n.id)).toStrictEqual([
+      second,
+      first,
+    ])
+  })
+
+  it("gives nobody else's", async () => {
+    const [one, other] = [await aUser(), await aUser()]
+
+    await notificationRepository.create({ userId: other, kind: "order.disputed" })
+
+    expect(await notificationRepository.listFor(one)).toStrictEqual([])
+  })
+
+  it("carries what a reader needs to show and link to one", async () => {
+    const userId = await aUser()
+
+    const id = await notificationRepository.create({
+      userId,
+      kind: "order.disputed",
+      entityType: "Order",
+      entityId: "ord_1",
+      projectId: "prj_1",
+      metadata: { reason: "fraudulent" },
+    })
+
+    expect(await notificationRepository.listFor(userId)).toStrictEqual([
+      {
+        id,
+        kind: "order.disputed",
+        entityType: "Order",
+        entityId: "ord_1",
+        projectId: "prj_1",
+        metadata: { reason: "fraudulent" },
+        readAt: null,
+        createdAt: expect.any(Date) as Date,
+      },
+    ])
+  })
+
+  it("gives read notices as well as unread ones", async () => {
+    // A panel showing only the unread would lose a notice the moment
+    // somebody looked at it.
+    const userId = await aUser()
+
+    const id = await notificationRepository.create({ userId, kind: "order.disputed" })
+    const readAt = new Date()
+
+    await prisma.notification.update({ where: { id }, data: { readAt } })
+
+    expect(await notificationRepository.listFor(userId)).toStrictEqual([
+      expect.objectContaining({ id, readAt }),
+    ])
+  })
+
+  it("stops at the limit it was given", async () => {
+    const userId = await aUser()
+
+    for (const _ of [1, 2, 3]) {
+      await notificationRepository.create({ userId, kind: "order.disputed" })
+    }
+
+    expect(await notificationRepository.listFor(userId, 2)).toHaveLength(2)
+  })
+
+  it("shows a screenful and no more by default", async () => {
+    // Seeded directly: fifty-one rows through `create` is fifty-one round
+    // trips to prove one number.
+    const userId = await aUser()
+
+    await prisma.notification.createMany({
+      data: Array.from({ length: 51 }, () => ({ userId, kind: "order.disputed" })),
+    })
+
+    expect(await notificationRepository.listFor(userId)).toHaveLength(50)
+  })
+})
+
+describe("how many are unread", () => {
+  it("counts only what has not been read", async () => {
+    const userId = await aUser()
+
+    const read = await notificationRepository.create({ userId, kind: "order.disputed" })
+    await notificationRepository.create({ userId, kind: "order.disputed" })
+
+    await prisma.notification.update({ where: { id: read }, data: { readAt: new Date() } })
+
+    expect(await notificationRepository.countUnread(userId)).toBe(1)
+  })
+
+  it("counts nobody else's", async () => {
+    const [one, other] = [await aUser(), await aUser()]
+
+    await notificationRepository.create({ userId: other, kind: "order.disputed" })
+
+    expect(await notificationRepository.countUnread(one)).toBe(0)
+  })
+
+  it("counts past the length of the list", async () => {
+    /*
+     * Its own query rather than a count over `listFor`, which is capped: a
+     * badge over a capped list would read fifty for ever.
+     */
+    const userId = await aUser()
+
+    for (const _ of [1, 2, 3]) {
+      await notificationRepository.create({ userId, kind: "order.disputed" })
+    }
+
+    expect(await notificationRepository.countUnread(userId)).toBe(3)
+    expect(await notificationRepository.listFor(userId, 2)).toHaveLength(2)
+  })
+
+  it("is nothing when there is nothing", async () => {
+    expect(await notificationRepository.countUnread(await aUser())).toBe(0)
+  })
+})
+
 describe("what a notice outlives", () => {
   it("survives the project it happened under", async () => {
     /*
