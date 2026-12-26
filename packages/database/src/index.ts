@@ -83,6 +83,8 @@ export type { ImportCommit, ImportCommitResult, ImportedAsset } from "./reposito
 
 export { auditRepository } from "./repositories/audit"
 export type { AuditEntry, ActorType } from "./repositories/audit"
+export { notificationRepository } from "./repositories/notification"
+export type { NewNotification, NotificationKind } from "./repositories/notification"
 
 export {
   identityRepository,

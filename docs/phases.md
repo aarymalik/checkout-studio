@@ -1664,9 +1664,23 @@ would be ceremony in the way of it. Nothing about caching is declared
 because there is nothing to turn off: Next does not cache route handlers
 unless a `GET` opts in, and Cache Components is not enabled here.
 
-What remains of step 18 is the in-app half, once there is somewhere to put a
-notification. The notification is what the single-column trade-off in
-docs/database.md relies on.
+`Notification` is where the in-app half goes, and it is deliberately not
+about payments. Disputes are the first caller and not the only one in
+prospect — a plan threshold crossed, a domain verified, a publish that
+failed — so the row records what happened and who it is for, and the
+rendering lives wherever the notice is shown. That is also what keeps
+English out of the database.
+
+Two decisions copy `AuditLog`, which is the nearest thing in the schema.
+`kind` is text rather than an enum, because an enum makes every new kind a
+migration and nothing joins on the column; the product layer mirrors it as a
+union, as it already mirrors `DisputeStatus`. And `projectId` carries no
+foreign key, because a notice is about what happened and deleting a project
+does not unhappen it. `userId` is the one that cascades: a notice addressed
+to an account that no longer exists is not a record of anything.
+
+What remains of step 18 is writing one when a dispute is raised, and then
+showing it.
 
 Three paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…` and `/api/v1/orders/{id}/refund`, and nothing
