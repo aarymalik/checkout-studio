@@ -959,6 +959,8 @@ Deliberately generic. Disputes are the first caller and not the only one in pros
 
 This is what the single-column trade-off on `Order.disputeStatus` above relies on: one column cannot hold two disputes, so a second dispute raised after a first was settled leaves the row carrying the first one's outcome, and the merchant is told about the new one through a notice rather than by the column.
 
+The dispute handler writes the first of them, `order.disputed`, before it sends the email: a notice needs no address and is a local write, so it is the channel that cannot be refused. An address nobody has proven stops the email and only the email.
+
 ---
 
 # Search

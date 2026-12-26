@@ -179,6 +179,15 @@ export interface EvidenceItem {
  */
 export interface DisputeNotice {
   orderId: string
+  /**
+   * Whose account it is.
+   *
+   * The address says where to write; this says who to tell in the product.
+   * An in-app notice is addressed to a person rather than a mailbox, so it
+   * is the one thing the email did not need and the dashboard cannot do
+   * without.
+   */
+  userId: string
   projectId: string
   projectName: string
   pageTitle: string
@@ -521,7 +530,9 @@ export const orderRepository = {
             project: {
               select: {
                 name: true,
-                user: { select: { email: true, fullName: true, emailVerifiedAt: true } },
+                user: {
+                  select: { id: true, email: true, fullName: true, emailVerifiedAt: true },
+                },
               },
             },
           },
@@ -536,6 +547,7 @@ export const orderRepository = {
 
     return {
       orderId: order.id,
+      userId: user.id,
       projectId: page.projectId,
       projectName: page.project.name,
       pageTitle: page.title,

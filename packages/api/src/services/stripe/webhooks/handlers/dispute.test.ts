@@ -31,6 +31,7 @@ const DISPUTE = {
 /** The merchant, as `findDisputeNotice` describes them. */
 const NOTICE = {
   orderId: "ord_1",
+  userId: "user_1",
   projectId: "prj_1",
   projectName: "Pottery",
   pageTitle: "Beginner's kiln",
@@ -42,15 +43,17 @@ const NOTICE = {
   amountRefunded: 0,
 }
 
-const { recordDispute, findDisputeNotice, info, warn } = vi.hoisted(() => ({
+const { recordDispute, findDisputeNotice, createNotification, info, warn } = vi.hoisted(() => ({
   recordDispute: vi.fn(),
   findDisputeNotice: vi.fn(),
+  createNotification: vi.fn(),
   info: vi.fn(),
   warn: vi.fn(),
 }))
 
 vi.mock("@checkout-studio/database", () => ({
   orderRepository: { recordDispute, findDisputeNotice },
+  notificationRepository: { create: createNotification },
 }))
 
 vi.mock("@checkout-studio/observability", async (importOriginal) => {
@@ -97,6 +100,7 @@ beforeEach(() => {
   answers(DISPUTE)
   recordDispute.mockResolvedValue("recorded")
   findDisputeNotice.mockResolvedValue(NOTICE)
+  createNotification.mockResolvedValue("ntf_1")
   mail = recordingSender()
 })
 
@@ -324,6 +328,7 @@ describe("telling the merchant", () => {
       evidenceDueBy: null,
       orderId: "ord_1",
       projectId: "prj_1",
+      notificationId: "ntf_1",
     })
 
     const logged = JSON.stringify(info.mock.calls)
@@ -336,6 +341,94 @@ describe("telling the merchant", () => {
     await run({ type: "charge.dispute.closed" })
 
     expect(mail.sent).toHaveLength(1)
+  })
+})
+
+describe("putting it in the dashboard", () => {
+  it("addresses it to whoever owns the account, about the order", async () => {
+    await run()
+
+    expect(createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "user_1",
+        kind: "order.disputed",
+        entityType: "Order",
+        entityId: "ord_1",
+        projectId: "prj_1",
+      }),
+    )
+  })
+
+  it("carries what a one-line notice needs", async () => {
+    answers({
+      ...DISPUTE,
+      reason: "product_not_received",
+      evidence_details: { due_by: 1_798_761_540 },
+    })
+
+    await run()
+
+    expect(createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: {
+          projectName: "Pottery",
+          currency: "gbp",
+          total: 10_000,
+          reason: "product_not_received",
+          evidenceDueBy: "2026-12-31T23:59:00.000Z",
+        },
+      }),
+    )
+  })
+
+  it("says there is no deadline when Stripe gave none", async () => {
+    await run()
+
+    expect(createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: expect.objectContaining({ evidenceDueBy: null }) }),
+    )
+  })
+
+  it("keeps the customer out of it", async () => {
+    /*
+     * Their name and address live on the order, under the financial record's
+     * retention. A notification row has no such story, so it carries none of
+     * them.
+     */
+    await run()
+
+    const [written] = createNotification.mock.calls[0] as [Record<string, unknown>]
+
+    expect(JSON.stringify(written)).not.toContain("Sam Rivers")
+    expect(JSON.stringify(written)).not.toContain("owner@example.test")
+  })
+
+  it("goes in before the email, because it is the channel that cannot fail", async () => {
+    const order: string[] = []
+
+    createNotification.mockImplementation(async () => {
+      order.push("dashboard")
+
+      return "ntf_1"
+    })
+
+    await run(
+      {},
+      {
+        send: async () => {
+          order.push("email")
+        },
+      },
+    )
+
+    expect(order).toStrictEqual(["dashboard", "email"])
+  })
+
+  it("fails the row when it cannot be written, so a retry can tell them", async () => {
+    createNotification.mockRejectedValue(new Error("the database is down"))
+
+    await expect(run()).rejects.toThrow("the database is down")
+    expect(mail.sent).toHaveLength(0)
   })
 })
 
@@ -376,9 +469,9 @@ describe("when nobody is told", () => {
     expect(mail.sent).toHaveLength(0)
   })
 
-  it("refuses an address nobody has proven", async () => {
+  it("writes to no address nobody has proven", async () => {
     /*
-     * What this notice carries is the merchant's own business — what the
+     * What the email carries is the merchant's own business — what the
      * project is called, what somebody paid, what they were called — and an
      * address nobody has proven may not be theirs.
      */
@@ -393,7 +486,18 @@ describe("when nobody is told", () => {
       reason: "fraudulent",
       evidenceDueBy: null,
       orderId: "ord_1",
+      notificationId: "ntf_1",
     })
+  })
+
+  it("still puts it in the dashboard when the address is unproven", async () => {
+    // Only the email stops there. Withholding both channels over a fault in
+    // one of them is what this branch used to do.
+    findDisputeNotice.mockResolvedValue({ ...NOTICE, emailVerified: false })
+
+    await run()
+
+    expect(createNotification).toHaveBeenCalledTimes(1)
   })
 
   it("does not fail the row when the order went away underneath it", async () => {

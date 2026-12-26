@@ -1277,6 +1277,7 @@ describe("who to tell that an order was disputed", () => {
 
     expect(await orderRepository.findDisputeNotice("pi_1")).toStrictEqual({
       orderId: id,
+      userId: fixture.userId,
       projectId: fixture.projectId,
       projectName: "P",
       pageTitle: "Checkout",
@@ -1287,6 +1288,14 @@ describe("who to tell that an order was disputed", () => {
       total: 10_000,
       amountRefunded: 0,
     })
+  })
+
+  it("names whose account it is, which is who an in-app notice is addressed to", async () => {
+    // The address says where to write; this says who to tell in the product.
+    const fixture = await aCheckout()
+    await anOrder(fixture)
+
+    expect((await orderRepository.findDisputeNotice("pi_1"))?.userId).toBe(fixture.userId)
   })
 
   it("gives the name they gave, when they gave one", async () => {

@@ -28,6 +28,7 @@ const {
   syncAccount,
   recordDispute,
   findDisputeNotice,
+  createNotification,
   error,
   info,
   warn,
@@ -39,6 +40,7 @@ const {
   syncAccount: vi.fn(),
   recordDispute: vi.fn(),
   findDisputeNotice: vi.fn(),
+  createNotification: vi.fn(),
   error: vi.fn(),
   info: vi.fn(),
   warn: vi.fn(),
@@ -69,6 +71,7 @@ vi.mock("@checkout-studio/database", () => ({
   stripeConnectionRepository: { projectsForAccount, syncAccount },
   webhookEventRepository: { record },
   orderRepository: { recordDispute, findDisputeNotice },
+  notificationRepository: { create: createNotification },
 }))
 
 vi.mock("@checkout-studio/observability", async (importOriginal) => {
@@ -253,8 +256,10 @@ describe("processing, once the response has gone", () => {
      * this, nothing would.
      */
     recordDispute.mockResolvedValue("recorded")
+    createNotification.mockResolvedValue("ntf_1")
     findDisputeNotice.mockResolvedValue({
       orderId: "ord_1",
+      userId: "user_1",
       projectId: "prj_1",
       projectName: "Pottery",
       pageTitle: "Beginner's kiln",
