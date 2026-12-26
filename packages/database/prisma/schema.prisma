@@ -50,6 +50,7 @@ model User {
   sessions     Session[]
   tokens       VerificationToken[]
   preferences  UserPreference[]
+  notifications Notification[]
 
   @@index([createdAt])
 }
@@ -921,4 +922,33 @@ model AuditLog {
   @@index([projectId])
   @@index([action])
   @@index([createdAt])
+}
+
+/// The half of a notice that is not an email.
+///
+/// Deliberately generic: disputes are the first caller and not the only one
+/// in prospect. `kind` is text rather than an enum, following
+/// `AuditLog.action`, and `projectId` carries no foreign key for the same
+/// reason it does not there — a notice is about what happened, and deleting
+/// a project does not unhappen it.
+model Notification {
+  id String @id @default(cuid())
+
+  userId String
+  kind   String
+
+  entityType String?
+  entityId   String?
+  projectId  String?
+
+  metadata Json @default("{}")
+
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
+  @@index([projectId])
 }

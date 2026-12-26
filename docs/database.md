@@ -929,6 +929,38 @@ The write path is built in Phase 2 so every later phase can record audit entries
 
 ---
 
+## Notification
+
+The half of a notice that is not an email. [stripe-integration.md](./stripe-integration.md) § Disputes asks for the merchant to be "notified immediately (email + in-app)", and this is the second half.
+
+Fields:
+
+- id
+- userId
+- kind
+- entityType
+- entityId
+- projectId
+- metadata
+- readAt
+- createdAt
+
+Deliberately generic. Disputes are the first caller and not the only one in prospect — a plan threshold crossed, a domain verified, a publish that failed — so nothing in the row is about payments. What the row records is what happened and who it is for; the rendering lives wherever the notice is shown, which is also what keeps English out of the database.
+
+`kind` is text rather than an enum, following `AuditLog.action`: an enum would make every new kind a migration, which is a high price for a column nothing joins on. The product layer mirrors it as a union, the way it mirrors `DisputeStatus`, so adding a kind means adding it to the list that tells a renderer what it has to handle.
+
+`projectId` carries no foreign key, also following `AuditLog`. A notice is about what happened, and deleting a project does not unhappen it — the same reason the dispute lookups answer for a deleted project. `userId` does cascade: a notice addressed to an account that no longer exists is not a record of anything.
+
+`entityType` and `entityId` are null when the notice is about nothing in particular, rather than empty strings. A reader deciding whether to render a link asks whether there is an entity, and `""` would answer yes.
+
+`metadata` defaults to an empty object rather than null, because a reader indexes into it and "no facts" is an empty set of them.
+
+`readAt` null is unread. Two indexes carry the two questions a panel asks: `(userId, createdAt)` for the list, read backwards for newest-first, and `(userId, readAt)` for the unread count a badge wants on every page.
+
+This is what the single-column trade-off on `Order.disputeStatus` above relies on: one column cannot hold two disputes, so a second dispute raised after a first was settled leaves the row carrying the first one's outcome, and the merchant is told about the new one through a notice rather than by the column.
+
+---
+
 # Search
 
 Projects
