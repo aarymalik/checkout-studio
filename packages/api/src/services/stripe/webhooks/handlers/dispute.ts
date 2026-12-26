@@ -1,4 +1,4 @@
-import { orderRepository } from "@checkout-studio/database"
+import { notificationRepository, orderRepository } from "@checkout-studio/database"
 import type { DisputeStatus } from "@checkout-studio/database"
 import { logger } from "@checkout-studio/observability"
 
@@ -214,17 +214,53 @@ async function tell(raised: Raised, email: EmailSender): Promise<void> {
     return
   }
 
+  /*
+   * The dashboard first, because it is the channel that cannot be refused.
+   *
+   * It needs no address — a merchant reaches it by signing in — so it is
+   * written before the address is even looked at, and it is a local write
+   * rather than somebody else's API. When Resend is down this is what the
+   * merchant still has, which is the whole point of § Disputes asking for
+   * two channels rather than one.
+   *
+   * It carries what a one-line notice needs and nothing about the customer.
+   * The order is where their name and address live, under the financial
+   * record's retention; a notification row has no such story.
+   */
+  const notificationId = await notificationRepository.create({
+    userId: notice.userId,
+    kind: "order.disputed",
+    entityType: "Order",
+    entityId: notice.orderId,
+    projectId: notice.projectId,
+    metadata: {
+      projectName: notice.projectName,
+      currency: notice.currency,
+      total: notice.total,
+      reason: raised.reason,
+      evidenceDueBy: raised.evidenceDueBy === null ? null : raised.evidenceDueBy.toISOString(),
+    },
+  })
+
   if (!notice.emailVerified) {
     /*
      * An unproven address is not a channel for somebody's chargeback. What
-     * this notice carries — what the project is called, what the customer
+     * the email carries — what the project is called, what the customer
      * paid, what they were called — is the merchant's own business, and an
      * address nobody has proven may not be theirs.
+     *
+     * Only the email stops here. The notice above has already landed, which
+     * is the answer to the thing that used to be wrong with this branch: it
+     * withheld both channels over a fault in one of them.
      *
      * Near-always proven in practice: an account holding orders signed in to
      * publish the checkout that took them. Near is not always.
      */
-    logger.warn("webhook.dispute.address_unverified", { ...raised, orderId: notice.orderId })
+    logger.warn("webhook.dispute.address_unverified", {
+      ...raised,
+      orderId: notice.orderId,
+      notificationId,
+    })
 
     return
   }
@@ -256,5 +292,6 @@ async function tell(raised: Raised, email: EmailSender): Promise<void> {
     ...raised,
     orderId: notice.orderId,
     projectId: notice.projectId,
+    notificationId,
   })
 }

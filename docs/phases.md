@@ -1679,8 +1679,27 @@ foreign key, because a notice is about what happened and deleting a project
 does not unhappen it. `userId` is the one that cascades: a notice addressed
 to an account that no longer exists is not a record of anything.
 
-What remains of step 18 is writing one when a dispute is raised, and then
-showing it.
+The handler writes one, and writing it fixed something that was wrong in the
+branch beside it. The unverified-address guard used to return before
+anything was sent, which withheld _both_ channels over a fault in one of
+them — and an in-app notice needs no address at all, because a merchant
+reaches the dashboard by signing in. Now only the email stops there.
+
+The dashboard goes first, because it is the channel that cannot be refused:
+a local write rather than somebody else's API, and no address to be wrong.
+When Resend is down it is what the merchant still has, which is the whole
+point of § Disputes asking for two channels rather than one. A failed write
+fails the row, as a failed send does.
+
+`findDisputeNotice` gained the owner's id for it. The address says where to
+write; an in-app notice is addressed to a person rather than a mailbox.
+
+The notice carries what one line needs — the project's name, the amount, the
+reason, the deadline — and nothing about the customer. Their name and
+address live on the order, under the financial record's retention; a
+notification row has no such story, so it holds none of them.
+
+What remains of step 18 is showing it.
 
 Three paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…` and `/api/v1/orders/{id}/refund`, and nothing
