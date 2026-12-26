@@ -791,6 +791,26 @@ Refused by Stripe → `REFUND_REFUSED`: 422 carrying Stripe's own sentence when 
 
 ---
 
+## Notifications
+
+GET
+
+```
+/notifications
+```
+
+Answers `{ notifications, unread }`. Each notice carries `id`, `kind`, `entityType`, `entityId`, `projectId`, `metadata`, `readAt` and `createdAt` — enough to render a line and link to whatever it is about. `readAt` null is unread.
+
+No project in the path: a notice is addressed to a person, and one about a project is still theirs, so the signed-in account is the whole of the claim.
+
+The list is capped at fifty, newest first. `unread` is counted separately and is not capped, which is the point of sending both — a badge built from the length of a capped list would read fifty for ever once somebody had fifty-one unread.
+
+Read and unread come back together. `readAt` says which is which, and a list of only the unread would drop a notice the moment somebody looked at it.
+
+See [database.md](./database.md) § Notification for what writes them.
+
+---
+
 ## Dispute Evidence
 
 GET

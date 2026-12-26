@@ -26,8 +26,9 @@ import { type Prisma, prisma } from "../client"
  * `userId` is the whole of the scope, and it is an argument rather than a
  * `TenantContext` because the first caller is a webhook handler, which has no
  * tenant. The same reason `recordDispute` and `findDisputeNotice` take what
- * they are keyed on. Reads will scope to the recipient, which is the only
- * claim a notice has.
+ * they are keyed on. The reads scope to the recipient, which is the only
+ * claim a notice has — a notice about a project is still addressed to a
+ * person, so there is no second thing to check.
  */
 
 /**
@@ -40,6 +41,19 @@ import { type Prisma, prisma } from "../client"
  * what they have to handle.
  */
 export type NotificationKind = "order.disputed"
+
+/** A notice as whoever is showing it reads one. */
+export interface StoredNotification {
+  id: string
+  kind: string
+  entityType: string | null
+  entityId: string | null
+  projectId: string | null
+  metadata: Prisma.JsonValue
+  /** Null while it is unread. */
+  readAt: Date | null
+  createdAt: Date
+}
 
 export interface NewNotification {
   /** Who the notice is for. A notice has no other claim on anybody. */
@@ -77,5 +91,46 @@ export const notificationRepository = {
     })
 
     return created.id
+  },
+
+  /**
+   * One person's notices, newest first.
+   *
+   * No `userId` in what comes back: the caller supplied it, and every row is
+   * theirs by construction. A limit rather than a cursor, because a panel
+   * shows a screenful and nothing yet asks for the one after it — paging is a
+   * field on this call when something does.
+   *
+   * Read and unread together. Which is which is `readAt`, and a panel that
+   * showed only the unread would lose a notice the moment somebody looked at
+   * it, which is the opposite of what a list is for.
+   */
+  async listFor(userId: string, limit = 50): Promise<StoredNotification[]> {
+    return prisma.notification.findMany({
+      where: { userId },
+      orderBy: { createdAt: "desc" },
+      take: limit,
+      select: {
+        id: true,
+        kind: true,
+        entityType: true,
+        entityId: true,
+        projectId: true,
+        metadata: true,
+        readAt: true,
+        createdAt: true,
+      },
+    })
+  },
+
+  /**
+   * How many they have not read.
+   *
+   * Its own query rather than a count over the list, because a badge asks for
+   * it on every page and the list is capped: fifty unread notices and one
+   * more would otherwise show as fifty for ever.
+   */
+  async countUnread(userId: string): Promise<number> {
+    return prisma.notification.count({ where: { userId, readAt: null } })
   },
 }

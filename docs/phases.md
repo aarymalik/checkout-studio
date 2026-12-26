@@ -1699,7 +1699,25 @@ reason, the deadline — and nothing about the customer. Their name and
 address live on the order, under the financial record's retention; a
 notification row has no such story, so it holds none of them.
 
-What remains of step 18 is showing it.
+`listNotifications` answers both halves of what a panel asks, because they
+are not the same question. The list is capped at a screenful; the count is
+not, and a badge built from the length of a capped list reads fifty for ever
+once somebody has fifty-one unread. They are asked together rather than in
+two requests, since a dashboard wants both on every page.
+
+Read and unread come back together. `readAt` says which is which, and a list
+of only the unread would drop a notice the moment somebody looked at it —
+the opposite of what a list is for.
+
+The route has no project in its path. A notice is addressed to a person, and
+one about a project is still theirs, so the signed-in account is the whole
+of the claim and there is no second thing to check.
+
+Paging is deliberately absent. A limit rather than a cursor, because nothing
+yet asks for the screenful after the first — it is a field on this call when
+something does.
+
+What remains of step 18 is marking one read.
 
 Three paths differ from the spec on purpose. stripe-integration.md writes
 `/api/v1/stripe/connect/…` and `/api/v1/orders/{id}/refund`, and nothing
