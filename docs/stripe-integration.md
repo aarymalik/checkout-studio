@@ -790,6 +790,10 @@ pages on-call, per observability.md.
 
 Webhook lag rises before anything else visibly breaks. It is one of the highest-value signals in the system.
 
+The durable queue is `WebhookEvent` itself — a failure has been written down since the handler first threw — so what the retry needed was not a queue but a time to come back. `nextAttemptAt` is it, written by `markFailed` from a schedule of eight waits that spans about forty-six hours and so finishes just inside Stripe's three days. Running past that would leave us retrying alone, after the delivery Stripe gave up on. A delivery that exhausts the schedule becomes `abandoned`, which is a status rather than an inference, because a count of them is the alert worth having.
+
+See [database.md](./database.md) § WebhookEvent for the schedule and what each status means.
+
 ---
 
 # Reconciliation
