@@ -243,6 +243,82 @@ describe("recording what processing did", () => {
     expect(row?.lastError).toBeNull()
   })
 
+  it("says when to try again, a minute after the first failure", async () => {
+    const at = new Date("2026-12-26T12:00:00.000Z")
+
+    await webhookEventRepository.record(delivery())
+    await webhookEventRepository.markFailed("evt_1", "the database was busy", at)
+
+    const row = await prisma.webhookEvent.findUnique({ where: { stripeEventId: "evt_1" } })
+
+    expect(row?.nextAttemptAt).toStrictEqual(new Date("2026-12-26T12:01:00.000Z"))
+  })
+
+  it("waits longer each time, from when each failure happened", async () => {
+    /*
+     * The delay is measured from the failure rather than from the delivery,
+     * so a retry that fails an hour later does not come back due.
+     */
+    const first = new Date("2026-12-26T12:00:00.000Z")
+    const second = new Date("2026-12-26T13:00:00.000Z")
+
+    await webhookEventRepository.record(delivery())
+    await webhookEventRepository.markFailed("evt_1", "one", first)
+    await webhookEventRepository.markFailed("evt_1", "two", second)
+
+    const row = await prisma.webhookEvent.findUnique({ where: { stripeEventId: "evt_1" } })
+
+    // Five minutes, the second entry in the schedule, after the second failure.
+    expect(row?.nextAttemptAt).toStrictEqual(new Date("2026-12-26T13:05:00.000Z"))
+  })
+
+  it("gives up after the schedule runs out, and says so", async () => {
+    /*
+     * Eight waits, so nine attempts in all, spanning about forty-six hours —
+     * just inside the three days Stripe keeps retrying. `abandoned` is its
+     * own status so that nobody has to infer "we have stopped trying" from a
+     * null.
+     */
+    await webhookEventRepository.record(delivery())
+
+    for (const attempt of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      await webhookEventRepository.markFailed("evt_1", `attempt ${String(attempt)}`)
+
+      const during = await prisma.webhookEvent.findUnique({ where: { stripeEventId: "evt_1" } })
+
+      expect(during?.status).toBe("failed")
+      expect(during?.nextAttemptAt).not.toBeNull()
+    }
+
+    await webhookEventRepository.markFailed("evt_1", "the last one")
+
+    const row = await prisma.webhookEvent.findUnique({ where: { stripeEventId: "evt_1" } })
+
+    expect(row).toMatchObject({ status: "abandoned", attempts: 9, nextAttemptAt: null })
+  })
+
+  it("forgets the due date a retry recovered from", async () => {
+    // A due date left on a processed row is work the worker would pick up
+    // and do again.
+    await webhookEventRepository.record(delivery())
+    await webhookEventRepository.markFailed("evt_1", "stripe was unreachable")
+
+    await webhookEventRepository.markProcessed("evt_1", PROCESSED)
+
+    const row = await prisma.webhookEvent.findUnique({ where: { stripeEventId: "evt_1" } })
+
+    expect(row?.nextAttemptAt).toBeNull()
+  })
+
+  it("leaves a delivery nobody has failed with no attempt due", async () => {
+    // Null and not due, which is what the worker's query asks about.
+    await webhookEventRepository.record(delivery())
+
+    const row = await prisma.webhookEvent.findUnique({ where: { stripeEventId: "evt_1" } })
+
+    expect(row).toMatchObject({ status: "received", nextAttemptAt: null })
+  })
+
   it("keeps a note of a failure rather than a transcript of it", async () => {
     await webhookEventRepository.record(delivery())
 

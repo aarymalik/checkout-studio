@@ -668,12 +668,24 @@ Fields:
 - stripeAccountId
 - type
 - payload
-- status (`received` · `processed` · `failed`)
+- status (`received` · `processed` · `failed` · `abandoned`)
 - attempts
+- lastError
 - receivedAt
 - processedAt
+- nextAttemptAt
 
 Provides permanent deduplication and a durable retry queue.
+
+`nextAttemptAt` is when a failed delivery is due to be tried again, and null when none is — which is true both of a row nobody has failed and of one that has been abandoned. Neither is due, which is exactly what a worker's query asks. It is stored rather than computed from `attempts` and a last-attempted stamp so that "what is due" is one indexed comparison, and so the backoff is decided once where the failure is recorded rather than again in every reader.
+
+The schedule is eight waits — a minute, five, fifteen, an hour, three, six, twelve, twenty-four — so nine attempts in all, spanning about forty-six hours. That sits just inside the three days Stripe keeps retrying, on purpose: overrunning it would leave us trying alone, after the delivery Stripe has given up on, which is the window where nobody is watching. The first two entries are short because a deadlock or a dropped connection is usually over in a minute; the tail is for the failures that were never transient, where retrying every minute for a day only fills the log.
+
+The delay is measured from the failure rather than from the delivery, so a retry that fails an hour later does not come back immediately due.
+
+`abandoned` is a status of its own rather than a failed row with no next attempt. Whoever is reading this table at three in the morning should not have to infer "we have stopped trying" from a null, and a count of them is the alert worth having.
+
+`attempts` counts attempts including the one that succeeded, so a delivery processed first time leaves a 1. Nothing increments on a crash: a process that dies mid-handler leaves the row `received` with its attempts unchanged, which reads as "never processed". What makes a second attempt safe is idempotent order creation, not a counter written before the work.
 
 ---
 

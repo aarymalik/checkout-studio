@@ -732,6 +732,8 @@ enum WebhookStatus {
   received
   processed
   failed
+  /// Tried as often as we are going to. Nothing will pick it up again.
+  abandoned
 }
 
 /// Every verified Stripe event, persisted before processing. Provides
@@ -750,10 +752,13 @@ model WebhookEvent {
 
   receivedAt  DateTime  @default(now())
   processedAt DateTime?
+  /// When a failed delivery is due to be tried again. Null when none is.
+  nextAttemptAt DateTime?
 
   @@index([status])
   @@index([type])
   @@index([receivedAt])
+  @@index([status, nextAttemptAt])
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
