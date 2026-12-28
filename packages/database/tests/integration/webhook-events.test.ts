@@ -391,6 +391,61 @@ async function storedDueDate(stripeEventId: string): Promise<Date | null> {
   return row?.nextAttemptAt ?? null
 }
 
+describe("stopping without an attempt", () => {
+  it("says we have stopped, and why", async () => {
+    /*
+     * Not a failed attempt: nothing ran. A delivery whose handler went away
+     * between the failure and the retry, which `markFailed` would describe
+     * as something that threw.
+     */
+    await due({ attempts: 4 })
+
+    await webhookEventRepository.abandon("evt_1", "nothing handles charge.refunded any more")
+
+    expect(
+      await prisma.webhookEvent.findUnique({ where: { stripeEventId: "evt_1" } }),
+    ).toMatchObject({
+      status: "abandoned",
+      lastError: "nothing handles charge.refunded any more",
+    })
+  })
+
+  it("takes away the due date, so nothing claims it again", async () => {
+    await due()
+
+    await webhookEventRepository.abandon("evt_1", "nothing handles it")
+
+    expect(await storedDueDate("evt_1")).toBeNull()
+    expect(await webhookEventRepository.claimDue("connect", 10, NOW)).toStrictEqual([])
+  })
+
+  it("leaves the attempt count alone", async () => {
+    // It counts handlers that ran, and none did. A fifth attempt recorded
+    // here would say a handler failed when none existed.
+    await due({ attempts: 4 })
+
+    await webhookEventRepository.abandon("evt_1", "nothing handles it")
+
+    const row = await prisma.webhookEvent.findUnique({ where: { stripeEventId: "evt_1" } })
+
+    expect(row).toMatchObject({ attempts: 4, processedAt: null })
+  })
+
+  it("keeps a note rather than a transcript", async () => {
+    await due()
+
+    await webhookEventRepository.abandon("evt_1", "x".repeat(2000))
+
+    const row = await prisma.webhookEvent.findUnique({ where: { stripeEventId: "evt_1" } })
+
+    expect(row?.lastError).toHaveLength(500)
+  })
+
+  it("refuses an event nobody recorded", async () => {
+    await expect(webhookEventRepository.abandon("evt_missing", "why")).rejects.toThrow()
+  })
+})
+
 describe("claiming what is due", () => {
   it("hands back the delivery whole enough to dispatch again", async () => {
     await due({ attempts: 3 })

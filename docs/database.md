@@ -691,6 +691,8 @@ Claiming a due delivery is a single statement: the due rows are selected `FOR UP
 
 Deliveries are claimed per `source`, because the worker that drains them passes the handler map for one endpoint, and an event dispatched against the wrong map comes back unhandled — leaving the row to be claimed again on every run after it.
 
+A delivery can also reach `abandoned` without running out of schedule, when a claimed row turns out to have no handler at all — a deploy removed one between the failure and the retry. `attempts` is untouched there, as it is by claiming, because it counts handlers that actually ran; `lastError` says that nothing handles the type any more rather than describing an attempt that never happened.
+
 A delivery stops being claimed three days after it arrived. The schedule is shorter than that, so this never cuts a scheduled attempt short; what it bounds is a handler that kills the process rather than throwing, which records no attempt, so `attempts` never rises and the row never reaches `abandoned`. Bounding on age is the only bound available when the counter is the thing not being written.
 
 ---
