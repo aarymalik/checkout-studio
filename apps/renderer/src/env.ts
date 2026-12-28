@@ -88,6 +88,25 @@ const schema = z
     RESEND_API_KEY: resendApiKey(nodeEnv),
     EMAIL_FROM: z.string().email(),
 
+    /**
+     * What our own retry endpoint checks before it does any work.
+     *
+     * Everything else at `/api/webhooks/stripe` is authenticated by Stripe's
+     * signature, which cannot work here: the caller is our scheduler, it has
+     * no Stripe key, and there is no event to sign. So the endpoint is behind
+     * a secret we chose, offered as a bearer token and compared in constant
+     * time.
+     *
+     * Thirty-two characters for the same reason as `QUOTE_SIGNING_SECRET`: a
+     * secret short enough to guess leaves an endpoint that drains the payment
+     * backlog open to anybody, and goes on looking as though it works.
+     *
+     * Required everywhere, including development, because a route that falls
+     * back to "no secret configured, let it through" is the single mistake
+     * this variable exists to make impossible.
+     */
+    WEBHOOK_RETRY_SECRET: z.string().min(32),
+
     STRIPE_SECRET_KEY: stripeSecretKey(nodeEnv),
     NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: stripePublishableKey(nodeEnv),
     STRIPE_WEBHOOK_SECRET: stripeWebhookSecret,

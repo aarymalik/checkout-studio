@@ -800,6 +800,10 @@ A claimed delivery goes back through `dispatch` with the same handler map the li
 
 One outcome a retry must decide about is `unhandled`, which on this path is a contradiction: a row only reaches `failed` by a handler throwing, so a claimed delivery whose type nothing handles means a deploy removed that handler in between. Left as `dispatch` leaves it, the row would be claimed again on every run for ever, so the run abandons it with a reason saying so. That count should always be zero, and a run reporting otherwise is telling you a handler went missing.
 
+A run is started by `POST /api/webhooks/stripe/retry`, which sits beside the endpoint Stripe delivers to and dispatches against the same handler map — that map is its own module for exactly this reason, since a retry is only a retry if it takes the path the first attempt took. The endpoint is guarded by `WEBHOOK_RETRY_SECRET` rather than a signature: there is no event, so there is nothing Stripe could have signed, and what is behind it is worth guarding, because an unauthenticated caller could otherwise drain the payment backlog at a moment of its choosing. The secret is compared in constant time.
+
+Unlike the delivery endpoint it waits for the work and answers with the summary. Stripe needed its 200 before processing because it retries anything slow; a scheduler has no such deadline, and a 200 sent ahead of the run would make every failure invisible. Two runs overlapping needs no lock there either — the claim hands the second run what the first did not take.
+
 A failure to record an outcome is not caught. That is a database that cannot take writes, where the next delivery in the batch will fare no better, so the run stops and what it had claimed comes back when the leases expire.
 
 A delivery still at `received` is not claimed. That is a type nothing handles, or one still in flight, and retrying those would re-dispatch live work and rescan the unhandled for ever. Recovering a row whose process died before it either succeeded or failed needs an age threshold and a status of its own, and is not yet built.

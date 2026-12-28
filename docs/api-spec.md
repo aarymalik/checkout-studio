@@ -896,6 +896,24 @@ POST   /api/webhooks/stripe-billing    apps/studio     Billing (our subscription
 
 Separate endpoints, separate signing secrets, separate failure domains.
 
+### Retry
+
+```
+POST   /api/webhooks/stripe/retry      apps/renderer   Drains the Connect backlog
+```
+
+Not Stripe's. Our own scheduler calls this to work through the deliveries that failed the first time, and it is authenticated by `WEBHOOK_RETRY_SECRET` offered as a bearer token — there is no event here, so there is nothing for Stripe to have signed. A wrong or missing secret is a 401 that says nothing about why.
+
+```
+Authorization: Bearer <WEBHOOK_RETRY_SECRET>
+
+200  { "processed": 3, "failed": 1, "abandoned": 0 }
+401  { "error": "This endpoint is not open." }
+500  { "error": "The run could not be completed." }
+```
+
+It answers with what the run did rather than acknowledging ahead of it: a scheduler has no deadline to beat, and the summary is the only way anything learns that a run abandoned a delivery. `abandoned` should always be zero — see [stripe-integration.md](./stripe-integration.md) § Retry & Backlog for what a non-zero count means. Calling it twice at once is safe; the second run is handed the deliveries the first did not take.
+
 ---
 
 # AI

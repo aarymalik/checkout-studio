@@ -395,6 +395,26 @@ Secrets include
 - Redis URL
 - Object store credentials (`S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`)
 - Encryption Keys
+- Webhook retry secret (`WEBHOOK_RETRY_SECRET`, renderer only)
+
+---
+
+# Scheduled Work
+
+```
+Every 5 minutes
+
+POST https://<renderer>/api/webhooks/stripe/retry
+Authorization: Bearer <WEBHOOK_RETRY_SECRET>
+```
+
+Drains the webhook backlog: the deliveries whose handlers failed the first time, retried on our own schedule rather than waiting for Stripe. See [stripe-integration.md](./stripe-integration.md) § Retry & Backlog.
+
+Nothing breaks if a run is missed — a delivery stays due until something claims it, and the backoff schedule runs for about forty-six hours. What breaks if this is never configured is that a transient failure is never retried at all, so the endpoint existing is not the same as the retry working. Verify it after the first deployment of each environment.
+
+Overlapping runs are safe. Two at once take different deliveries, and one that overruns holds what it claimed for five minutes. A missed run is also why the interval is minutes rather than hours: the first wait in the schedule is a minute, and a scheduler that fired hourly would make that wait an hour.
+
+A response other than 200 should page nobody by itself, but a run reporting `abandoned` above zero means a handler went missing in a deploy, and that will not fix itself.
 
 ---
 

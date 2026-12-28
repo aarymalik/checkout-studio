@@ -23,5 +23,6 @@ Object.assign(process.env, {
   STRIPE_SECRET_KEY: "sk_test_stripe",
   NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "pk_test_stripe",
   STRIPE_WEBHOOK_SECRET: "whsec_test",
+  WEBHOOK_RETRY_SECRET: "test-webhook-retry-secret-at-least-32-bytes",
   STRIPE_WEBHOOK_SECRET_BILLING: "whsec_test_billing",
 })

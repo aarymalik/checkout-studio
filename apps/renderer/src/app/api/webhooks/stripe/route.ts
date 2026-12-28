@@ -1,23 +1,12 @@
 import { after } from "next/server"
 
-import {
-  dispatch,
-  handleAccountUpdated,
-  handleChargeDispute,
-  handleChargeRefunded,
-  handlePaymentCanceled,
-  handlePaymentFailed,
-  handlePaymentRequiresAction,
-  handlePaymentSucceeded,
-  readEvent,
-  senderFor,
-  verifySignature,
-} from "@checkout-studio/api"
-import type { DisputeHandlerOptions, StripeEvent, WebhookHandlers } from "@checkout-studio/api"
+import { dispatch, readEvent, verifySignature } from "@checkout-studio/api"
+import type { StripeEvent } from "@checkout-studio/api"
 import { stripeConnectionRepository, webhookEventRepository } from "@checkout-studio/database"
 import { logger } from "@checkout-studio/observability"
 
 import { getEnv } from "../../../../env"
+import { handlersFor } from "./handlers"
 
 /**
  * Where Stripe tells us what actually happened.
@@ -157,46 +146,6 @@ export async function POST(request: Request): Promise<Response> {
   })
 
   return Response.json({ received: true })
-}
-
-/**
- * The key, and the way a merchant is told their money was taken back.
- *
- * The sender is built here because the credential is the application's: a
- * package may not read the environment, per docs/monorepo-structure.md. A
- * placeholder key writes the message to the log, which is what a fresh clone
- * does and what production is no longer allowed to.
- */
-function disputeOptions(): DisputeHandlerOptions {
-  const env = getEnv()
-
-  return {
-    secretKey: env.STRIPE_SECRET_KEY,
-    email: senderFor(env.RESEND_API_KEY, env.EMAIL_FROM),
-  }
-}
-
-/** What we know how to do, bound to the key and the clock they need. */
-function handlersFor(now: Date): WebhookHandlers {
-  return {
-    "account.updated": (event) =>
-      handleAccountUpdated(event, { secretKey: getEnv().STRIPE_SECRET_KEY, now }),
-    "payment_intent.succeeded": (event) =>
-      handlePaymentSucceeded(event, { secretKey: getEnv().STRIPE_SECRET_KEY, now }),
-    // No key and no clock: these three only move the session the payment
-    // belongs to, which needs neither.
-    "payment_intent.payment_failed": handlePaymentFailed,
-    "payment_intent.requires_action": handlePaymentRequiresAction,
-    "payment_intent.canceled": handlePaymentCanceled,
-    "charge.refunded": (event) =>
-      handleChargeRefunded(event, { secretKey: getEnv().STRIPE_SECRET_KEY }),
-    // Both of § Disputes' events, because the handler retrieves the dispute
-    // and so does not need to know which of them woke it. The sender goes to
-    // both for the same reason: whether a merchant is told is decided by the
-    // state the dispute turns out to be in, not by the name of the event.
-    "charge.dispute.created": (event) => handleChargeDispute(event, disputeOptions()),
-    "charge.dispute.closed": (event) => handleChargeDispute(event, disputeOptions()),
-  }
 }
 
 /**

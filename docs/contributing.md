@@ -198,6 +198,11 @@ EMAIL_FROM                        The address our mail comes from. Both
 STRIPE_SECRET_KEY                 Test mode only (sk_test_…)
 NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
 STRIPE_WEBHOOK_SECRET             From `stripe listen`
+WEBHOOK_RETRY_SECRET              Any long random string locally. Guards the
+                                  endpoint that drains the webhook backlog;
+                                  required everywhere, because a route that
+                                  fell back to letting callers through is the
+                                  mistake it exists to prevent
 S3_ENDPOINT                       Optional locally. Leave the five out and
 S3_REGION                         uploads go to the filesystem instead
 S3_BUCKET
