@@ -792,6 +792,12 @@ Webhook lag rises before anything else visibly breaks. It is one of the highest-
 
 The durable queue is `WebhookEvent` itself — a failure has been written down since the handler first threw — so what the retry needed was not a queue but a time to come back. `nextAttemptAt` is it, written by `markFailed` from a schedule of eight waits that spans about forty-six hours and so finishes just inside Stripe's three days. Running past that would leave us retrying alone, after the delivery Stripe gave up on. A delivery that exhausts the schedule becomes `abandoned`, which is a status rather than an inference, because a count of them is the alert worth having.
 
+Taking a due delivery off that queue is one statement — `FOR UPDATE SKIP LOCKED` over the due rows, which the same statement marks as taken. Selecting and then marking, as two statements, leaves the gap the event-id index exists to close at the other end: two runs read the same due rows before either writes, and both dispatch them. `SKIP LOCKED` closes it the other way round, by handing the second run the next rows down instead of making it wait, which is what makes two workers — or one whose last run overran — safe rather than merely unlikely.
+
+What holds a delivery for the minutes a handler then takes is not the lock, which lasts microseconds, but the lease: claiming pushes `nextAttemptAt` five minutes out, so the row stops being due. A worker that dies mid-handler therefore gets its work back when the lease expires, with no claimed state to sweep. The one failure the lease cannot bound is a handler that kills the process rather than throwing, which records no attempt, so the row never reaches `abandoned`; deliveries stop being claimed three days after they arrived, which is wider than the schedule and so never cuts a scheduled attempt short.
+
+A delivery still at `received` is not claimed. That is a type nothing handles, or one still in flight, and retrying those would re-dispatch live work and rescan the unhandled for ever. Recovering a row whose process died before it either succeeded or failed needs an age threshold and a status of its own, and is not yet built.
+
 See [database.md](./database.md) § WebhookEvent for the schedule and what each status means.
 
 ---

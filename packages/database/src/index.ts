@@ -23,7 +23,7 @@ export type {
 } from "./repositories/checkoutSession"
 
 export { webhookEventRepository } from "./repositories/webhookEvent"
-export type { ReceivedWebhook, WebhookSource } from "./repositories/webhookEvent"
+export type { ClaimedWebhook, ReceivedWebhook, WebhookSource } from "./repositories/webhookEvent"
 
 export { orderRepository } from "./repositories/order"
 export type {

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { webhookEventRepository } from "../../src"
-import type { ReceivedWebhook } from "../../src"
+import type { Prisma, ReceivedWebhook, WebhookSource } from "../../src"
 import { prisma, truncateAll } from "../helpers"
 
 /**
@@ -345,5 +345,233 @@ describe("recording what processing did", () => {
     const other = await prisma.webhookEvent.findUnique({ where: { stripeEventId: "evt_2" } })
 
     expect(other).toMatchObject({ status: "received", attempts: 0, processedAt: null })
+  })
+})
+
+/**
+ * Taking a due delivery off the queue.
+ *
+ * Every row here is written directly rather than through `markFailed`,
+ * because what is being tested is the claim's filter and the filter is about
+ * exact times. Going through the schedule would make each case depend on
+ * whichever backoff entry it happened to land on.
+ */
+
+interface Queued {
+  id: string
+  dueAt: Date
+  status: NonNullable<Prisma.WebhookEventCreateInput["status"]>
+  source: WebhookSource
+  receivedAt: Date
+  attempts: number
+}
+
+/** A failed delivery, due two minutes ago, from the endpoint the worker drains. */
+async function due(overrides: Partial<Queued> = {}): Promise<void> {
+  const id = overrides.id ?? "evt_1"
+
+  await prisma.webhookEvent.create({
+    data: {
+      stripeEventId: id,
+      source: overrides.source ?? "connect",
+      stripeAccountId: "acct_merchant",
+      type: "payment_intent.succeeded",
+      payload: { id, data: { object: { id: "pi_1" } } },
+      status: overrides.status ?? "failed",
+      attempts: overrides.attempts ?? 1,
+      receivedAt: overrides.receivedAt ?? new Date(NOW.getTime() - 60_000),
+      nextAttemptAt: overrides.dueAt ?? new Date(NOW.getTime() - 120_000),
+    },
+  })
+}
+
+async function storedDueDate(stripeEventId: string): Promise<Date | null> {
+  const row = await prisma.webhookEvent.findUnique({ where: { stripeEventId } })
+
+  return row?.nextAttemptAt ?? null
+}
+
+describe("claiming what is due", () => {
+  it("hands back the delivery whole enough to dispatch again", async () => {
+    await due({ attempts: 3 })
+
+    expect(await webhookEventRepository.claimDue("connect", 10, NOW)).toStrictEqual([
+      {
+        stripeEventId: "evt_1",
+        stripeAccountId: "acct_merchant",
+        type: "payment_intent.succeeded",
+        payload: { id: "evt_1", data: { object: { id: "pi_1" } } },
+        attempts: 3,
+      },
+    ])
+  })
+
+  it("leaves one whose time has not come", async () => {
+    await due({ dueAt: new Date(NOW.getTime() + 1_000) })
+
+    expect(await webhookEventRepository.claimDue("connect", 10, NOW)).toStrictEqual([])
+  })
+
+  it("takes one that has come due exactly now", async () => {
+    // The boundary is inclusive, because a schedule computed to the second
+    // would otherwise wait a whole extra run on every exact hit.
+    await due({ dueAt: NOW })
+
+    expect(await webhookEventRepository.claimDue("connect", 10, NOW)).toHaveLength(1)
+  })
+
+  it("leaves a delivery nobody has dispatched yet", async () => {
+    /*
+     * `received` is a type nothing handles, or one still in flight. Claiming
+     * those would re-dispatch live work and rescan the unhandled for ever —
+     * which is why they have no due date in the first place, asserted here
+     * as well so the status filter is not the only thing standing between
+     * them and a retry.
+     */
+    await due({ status: "received", dueAt: new Date(NOW.getTime() - 120_000) })
+
+    expect(await webhookEventRepository.claimDue("connect", 10, NOW)).toStrictEqual([])
+  })
+
+  it("leaves one that has already been processed", async () => {
+    await due({ status: "processed" })
+
+    expect(await webhookEventRepository.claimDue("connect", 10, NOW)).toStrictEqual([])
+  })
+
+  it("leaves one we have stopped trying", async () => {
+    // `abandoned` has had every attempt the schedule allows. A due date left
+    // on it must not bring it back.
+    await due({ status: "abandoned" })
+
+    expect(await webhookEventRepository.claimDue("connect", 10, NOW)).toStrictEqual([])
+  })
+
+  it("leaves another endpoint's deliveries to its own worker", async () => {
+    // A billing event dispatched against the Connect handlers comes back
+    // unhandled, which leaves the row untouched to be claimed again on every
+    // run after this one.
+    await due({ source: "billing" })
+
+    expect(await webhookEventRepository.claimDue("connect", 10, NOW)).toStrictEqual([])
+    expect(await webhookEventRepository.claimDue("billing", 10, NOW)).toHaveLength(1)
+  })
+
+  it("ignores a delivery older than we are willing to retry", async () => {
+    // Three days, which is wider than the schedule — so this only ever
+    // catches a row being re-claimed without recording any attempt at all.
+    await due({ receivedAt: new Date(NOW.getTime() - 73 * 60 * 60 * 1_000) })
+
+    expect(await webhookEventRepository.claimDue("connect", 10, NOW)).toStrictEqual([])
+  })
+
+  it("still retries one that arrived inside the window", async () => {
+    await due({ receivedAt: new Date(NOW.getTime() - 71 * 60 * 60 * 1_000) })
+
+    expect(await webhookEventRepository.claimDue("connect", 10, NOW)).toHaveLength(1)
+  })
+
+  it("takes no more than it was asked for", async () => {
+    await due({ id: "evt_1" })
+    await due({ id: "evt_2" })
+    await due({ id: "evt_3" })
+
+    expect(await webhookEventRepository.claimDue("connect", 2, NOW)).toHaveLength(2)
+  })
+
+  it("takes the one that has been waiting longest first", async () => {
+    /*
+     * The stale one arrived later and is still due first — it has fewer
+     * recorded attempts, so a shorter wait. That is not a contrivance but
+     * the point: ordering by arrival, or by the order the rows happen to sit
+     * in, would answer `evt_recent` here, and both of those are what a
+     * statement with no `ORDER BY` is free to do.
+     */
+    await due({
+      id: "evt_recent",
+      receivedAt: new Date(NOW.getTime() - 3 * 60 * 60 * 1_000),
+      dueAt: new Date(NOW.getTime() - 60_000),
+    })
+    await due({
+      id: "evt_stale",
+      receivedAt: new Date(NOW.getTime() - 60 * 60 * 1_000),
+      dueAt: new Date(NOW.getTime() - 600_000),
+    })
+
+    /*
+     * Fresh statistics, so which plan Postgres picks does not depend on what
+     * the tests above it happened to insert. With stale ones it reaches for
+     * the index on arrival time, which here would answer `evt_recent`.
+     */
+    await prisma.$executeRawUnsafe('ANALYZE "WebhookEvent"')
+
+    const claimed = await webhookEventRepository.claimDue("connect", 1, NOW)
+
+    expect(claimed.map((row) => row.stripeEventId)).toStrictEqual(["evt_stale"])
+  })
+
+  it("pushes the due date out, so the next run looks past it", async () => {
+    /*
+     * The lease. `SKIP LOCKED` only covers the claiming statement, so what
+     * keeps a second run off this row for the minutes the handler takes is
+     * that the row is no longer due.
+     */
+    await due()
+
+    await webhookEventRepository.claimDue("connect", 10, NOW)
+
+    expect(await storedDueDate("evt_1")).toStrictEqual(new Date(NOW.getTime() + 300_000))
+    expect(await webhookEventRepository.claimDue("connect", 10, NOW)).toStrictEqual([])
+  })
+
+  it("lets it come back once the lease has run out", async () => {
+    // A worker that died mid-handler recorded no outcome, so nothing reset
+    // the due date. It expires instead, and the work returns on its own.
+    await due()
+
+    await webhookEventRepository.claimDue("connect", 10, NOW)
+
+    const later = new Date(NOW.getTime() + 301_000)
+
+    expect(await webhookEventRepository.claimDue("connect", 10, later)).toHaveLength(1)
+  })
+
+  it("leaves the status and the attempt count alone", async () => {
+    // Claiming is not an attempt. Only the outcome writes one, which is what
+    // keeps `markFailed` the single place the schedule advances.
+    await due({ attempts: 2 })
+
+    await webhookEventRepository.claimDue("connect", 10, NOW)
+
+    const row = await prisma.webhookEvent.findUnique({ where: { stripeEventId: "evt_1" } })
+
+    expect(row).toMatchObject({ status: "failed", attempts: 2, processedAt: null })
+  })
+
+  it("steps over a delivery another run already holds", async () => {
+    /*
+     * The whole point of `SKIP LOCKED`. The transaction below holds the row
+     * the way a concurrent claim would; a claim that waited for it instead
+     * would take the full lease to discover the other run had already done
+     * the work.
+     *
+     * Two due rows, so the claim has somewhere else to go: being handed the
+     * next one down is what "skip" means, as against refusing to run.
+     */
+    await due({ id: "evt_locked", dueAt: new Date(NOW.getTime() - 600_000) })
+    await due({ id: "evt_free" })
+
+    const claimed = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "WebhookEvent" WHERE "stripeEventId" = 'evt_locked' FOR UPDATE`
+
+      return webhookEventRepository.claimDue("connect", 10, NOW)
+    })
+
+    expect(claimed.map((row) => row.stripeEventId)).toStrictEqual(["evt_free"])
+
+    // And it was only the lock: once released, the skipped row is ordinary
+    // work again, with its due date untouched by the run that passed it.
+    expect(await storedDueDate("evt_locked")).toStrictEqual(new Date(NOW.getTime() - 600_000))
+    expect(await webhookEventRepository.claimDue("connect", 10, NOW)).toHaveLength(1)
   })
 })

@@ -687,6 +687,12 @@ The delay is measured from the failure rather than from the delivery, so a retry
 
 `attempts` counts attempts including the one that succeeded, so a delivery processed first time leaves a 1. Nothing increments on a crash: a process that dies mid-handler leaves the row `received` with its attempts unchanged, which reads as "never processed". What makes a second attempt safe is idempotent order creation, not a counter written before the work.
 
+Claiming a due delivery is a single statement: the due rows are selected `FOR UPDATE SKIP LOCKED` and the same statement pushes `nextAttemptAt` five minutes out. The lock is what stops two runs taking the same row; the push is what stops the second run even looking at it while the first is still working, since a row five minutes out is not due. Claiming writes nothing else — not the status, not `attempts` — so `markFailed` stays the single place the schedule advances, and a claimed row is indistinguishable from an unclaimed one except by its due date. That is deliberate: a worker that dies leaves nothing to sweep, because the lease simply expires.
+
+Deliveries are claimed per `source`, because the worker that drains them passes the handler map for one endpoint, and an event dispatched against the wrong map comes back unhandled — leaving the row to be claimed again on every run after it.
+
+A delivery stops being claimed three days after it arrived. The schedule is shorter than that, so this never cuts a scheduled attempt short; what it bounds is a handler that kills the process rather than throwing, which records no attempt, so `attempts` never rises and the row never reaches `abandoned`. Bounding on age is the only bound available when the counter is the thing not being written.
+
 ---
 
 ## Subscription
