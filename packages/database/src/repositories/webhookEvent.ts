@@ -95,6 +95,66 @@ function nextAttempt(attempts: number, now: Date): Date | null {
   return wait === undefined ? null : new Date(now.getTime() + wait * 1_000)
 }
 
+/**
+ * How long a claim holds a delivery before it is due again.
+ *
+ * `SKIP LOCKED` keeps two overlapping runs off the same row only while the
+ * claiming statement is open, which is microseconds. The lease is what keeps
+ * them off it for the minutes the handler then takes: claiming pushes
+ * `nextAttemptAt` this far forward, so the delivery stops being due and the
+ * next run looks past it.
+ *
+ * A worker that dies mid-handler therefore gets its work back rather than
+ * stranding it — the lease expires and the row is due again, with no
+ * separate "claimed" state to clean up and nothing to sweep. Which is why
+ * the lease is generous: five minutes is far longer than a handler that
+ * retrieves one object from Stripe and writes a few rows, and the cost of
+ * overshooting is a recovery that waits, where the cost of undershooting is
+ * two workers running the same handler at once.
+ *
+ * Nothing needs to clear it. A failure recomputes `nextAttemptAt` from the
+ * schedule and a success nulls it, so the lease only ever survives an
+ * attempt that recorded no outcome at all.
+ */
+const LEASE_SECONDS = 300
+
+/**
+ * How long after it arrived a delivery stops being claimed at all.
+ *
+ * The schedule above spans about forty-six hours, so this window never cuts
+ * a scheduled attempt short — three days is Stripe's own retry window and
+ * comfortably wider than ours.
+ *
+ * What it does stop is the one failure mode the lease cannot: a handler that
+ * kills the process rather than throwing — an allocation it cannot make, a
+ * deploy timed badly — records no attempt, so `attempts` never rises, so the
+ * row never reaches `abandoned` and would be claimed again every five
+ * minutes for ever. Bounding on age rather than on the counter is the only
+ * bound available when the counter is what is not being written.
+ */
+const RETRY_WINDOW_HOURS = 72
+
+/**
+ * A delivery taken off the queue, as the worker needs to re-dispatch it.
+ *
+ * No `source`: the caller asked for one, and every row is from it by
+ * construction. `attempts` is how many have been *recorded* — the one about
+ * to happen is not among them, and a crashed attempt never joins them.
+ *
+ * `payload` is asserted to be an object rather than checked. The column is
+ * written only by `record`, from an envelope a schema has already parsed as
+ * one, so a row here that is not an object is a database somebody else has
+ * been writing to.
+ */
+export interface ClaimedWebhook {
+  stripeEventId: string
+  /** The merchant it happened to, or null for an event about the platform. */
+  stripeAccountId: string | null
+  type: string
+  payload: Record<string, unknown>
+  attempts: number
+}
+
 export const webhookEventRepository = {
   /**
    * Writes a delivery down, unless it is one we already have.
@@ -206,5 +266,90 @@ export const webhookEventRepository = {
         },
       })
     })
+  },
+
+  /**
+   * Takes up to `limit` deliveries that are due to be tried again.
+   *
+   * stripe-integration.md § Retry & Backlog wants our own failures retried
+   * independently of Stripe's retries. This is the queue end of that: the
+   * table is already the durable record, so what a retry needed was never a
+   * queue but a way to take a row off this one without anybody else taking
+   * it too.
+   *
+   * ## One statement, because two would race
+   *
+   * Selecting what is due and then marking it taken, as two statements, is
+   * the same gap `record` closes with a unique index: two runs read the same
+   * due rows before either writes, and both dispatch them. `FOR UPDATE SKIP
+   * LOCKED` closes it the other way round — the second run does not wait for
+   * the first and does not see its rows, it is simply handed the next ones
+   * down. That is what makes running two workers, or one worker whose last
+   * run overran, safe rather than merely unlikely.
+   *
+   * Raw SQL because there is no other way to say it: Prisma can express the
+   * filter and the update, but not that a locked row should be stepped over
+   * instead of waited for, and waiting is the failure here, not an
+   * inefficiency. Two workers blocking on the same row would each take the
+   * full lease to discover the other had already done the work.
+   *
+   * ## What is deliberately not claimed
+   *
+   * `received`, which is a delivery nothing has dispatched yet. Retrying
+   * those indiscriminately would re-dispatch events currently in flight and
+   * rescan, for ever, every event of a type we do not handle — `dispatch`
+   * leaves those at `received` precisely because that is what is true of
+   * them. Recovering a row whose process died before it either succeeded or
+   * failed is a real gap, and its own piece of work.
+   *
+   * `abandoned`, which has had every attempt the schedule allows, and
+   * `processed`, which is done. Both are excluded by the status alone, so
+   * neither depends on the due date having been cleared.
+   *
+   * Another endpoint's rows. The caller passes the handler map, and a
+   * billing event dispatched against the Connect handlers would come back
+   * "unhandled" — leaving the row exactly as it was, to be claimed again on
+   * the next run and every run after it. Claiming per source keeps the queue
+   * and the handlers that drain it agreed about what they are for.
+   *
+   * ## Order
+   *
+   * Oldest due first, so a backlog drains in the order it built up rather
+   * than starving whatever has been waiting longest. That chooses which rows
+   * are taken; the order they come back in is not promised, because an
+   * `UPDATE … RETURNING` makes no such promise and nothing here needs one.
+   */
+  async claimDue(
+    source: WebhookSource,
+    limit: number,
+    now = new Date(),
+  ): Promise<ClaimedWebhook[]> {
+    const lease = new Date(now.getTime() + LEASE_SECONDS * 1_000)
+    const arrivedAfter = new Date(now.getTime() - RETRY_WINDOW_HOURS * 60 * 60 * 1_000)
+
+    /*
+     * The cast on `source` is not decoration: it arrives as a bound
+     * parameter, which Postgres types as text, and there is no comparison
+     * between text and an enum. The status literal needs none — it is in the
+     * statement itself, so the column's own type resolves it.
+     */
+    return prisma.$queryRaw<ClaimedWebhook[]>`
+      WITH due AS (
+        SELECT id
+        FROM "WebhookEvent"
+        WHERE status = 'failed'
+          AND source = ${source}::"WebhookSource"
+          AND "nextAttemptAt" <= ${now}
+          AND "receivedAt" > ${arrivedAfter}
+        ORDER BY "nextAttemptAt" ASC
+        LIMIT ${limit}
+        FOR UPDATE SKIP LOCKED
+      )
+      UPDATE "WebhookEvent" AS claimed
+      SET "nextAttemptAt" = ${lease}
+      FROM due
+      WHERE claimed.id = due.id
+      RETURNING claimed."stripeEventId", claimed."stripeAccountId", claimed.type, claimed.payload, claimed.attempts
+    `
   },
 }
