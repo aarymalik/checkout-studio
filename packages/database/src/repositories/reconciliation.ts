@@ -1,0 +1,142 @@
+import "server-only"
+
+import { prisma } from "../client"
+
+/**
+ * What reconciliation found, written down.
+ *
+ * docs/stripe-integration.md § Reconciliation: "Idempotency and verification
+ * reduce the chance of divergence. Reconciliation guarantees we notice it."
+ * Noticing is half of it. The spec also asks for the discrepancies to be
+ * "written to a reconciliation report", because an orphan charge means a
+ * customer paid and we have no record of it — which is a thing somebody has
+ * to look up a week later, not find in a log that has rotated.
+ *
+ * ## A clean run is a record too
+ *
+ * The reason there is a row at all when nothing diverged. Without it, "no
+ * discrepancies" and "the job never ran" look identical, and an environment
+ * where nothing is checked looks exactly like one where everything is fine.
+ * That is the failure the hourly job exists to rule out, so it must not be
+ * the failure the report has.
+ *
+ * ## Not tenant-scoped
+ *
+ * Keyed on the connected account, because that is what Stripe's charges are
+ * keyed on and the spec reconciles "for each connected account". One account
+ * can serve several projects, so a project is not the unit; and the caller
+ * is a scheduled job with no tenant, like the webhook handlers.
+ */
+
+/** How a run for one account came out. Mirrors the schema's enum. */
+export type ReconciliationOutcome = "clean" | "discrepant" | "failed"
+
+/** What diverged. Mirrors the schema's enum. */
+export type DiscrepancyKind =
+  /** Stripe has a succeeded charge and we have no order for it. */
+  | "orphan_charge"
+  /** We have an order and Stripe has no charge behind it. */
+  | "phantom_order"
+  /** Both exist and the totals disagree. */
+  | "amount_mismatch"
+  /** Stripe shows a refund the order does not reflect. */
+  | "refund_missing"
+
+/**
+ * One thing that did not line up.
+ *
+ * Which fields are present follows from the kind: an orphan charge has no
+ * order of ours and a phantom order has no charge, so neither id is required
+ * and neither amount is either. `currency` always is — every one of these is
+ * about money, and a nullable column that is never null is a lie about the
+ * data.
+ */
+export interface NewDiscrepancy {
+  kind: DiscrepancyKind
+  stripeChargeId?: string
+  orderId?: string
+  /** What Stripe says, in minor units. */
+  stripeAmount?: number
+  /** What we say, in minor units. */
+  recordedAmount?: number
+  currency: string
+}
+
+/**
+ * A finished run, with whatever it found.
+ *
+ * `startedAt` and `finishedAt` are both passed because the row is written
+ * once, at the end: the pair is how long the account took, and a default of
+ * `now()` would quietly record the write instead of the work.
+ */
+export interface FinishedRun {
+  stripeAccountId: string
+  windowStart: Date
+  windowEnd: Date
+  chargesChecked: number
+  ordersChecked: number
+  /** Why it could not finish. Only for a run that failed. */
+  lastError?: string
+  startedAt: Date
+  finishedAt: Date
+  discrepancies: readonly NewDiscrepancy[]
+}
+
+/**
+ * How much of a failure is kept, as on `WebhookEvent.lastError`.
+ *
+ * A note for whoever is reading the row, not something anything branches on.
+ */
+const REASON_LIMIT = 500
+
+export const reconciliationRepository = {
+  /**
+   * Records a finished run and everything it found, as one write.
+   *
+   * The outcome is derived here rather than passed, because it is a
+   * restatement of the other two arguments and a caller that could disagree
+   * with them would eventually disagree with them: a run with discrepancies
+   * is `discrepant`, one that could not finish is `failed`, and one that
+   * compared everything and found nothing is `clean`.
+   *
+   * A reason and discrepancies together is not a contradiction worth
+   * refusing — a run can get part way, find something, and then lose the
+   * connection — and `failed` is the more important of the two to report, so
+   * it wins.
+   *
+   * One transaction, so a report is never half written. A reader counting
+   * orphan charges under a run that claims to be clean would be worse than
+   * no report at all.
+   */
+  async record(run: FinishedRun): Promise<string> {
+    const outcome: ReconciliationOutcome =
+      run.lastError !== undefined ? "failed" : run.discrepancies.length > 0 ? "discrepant" : "clean"
+
+    const created = await prisma.reconciliationRun.create({
+      data: {
+        stripeAccountId: run.stripeAccountId,
+        windowStart: run.windowStart,
+        windowEnd: run.windowEnd,
+        outcome,
+        chargesChecked: run.chargesChecked,
+        ordersChecked: run.ordersChecked,
+        ...(run.lastError === undefined ? {} : { lastError: run.lastError.slice(0, REASON_LIMIT) }),
+        startedAt: run.startedAt,
+        finishedAt: run.finishedAt,
+        discrepancies: {
+          create: run.discrepancies.map((found) => ({
+            kind: found.kind,
+            currency: found.currency,
+            ...(found.stripeChargeId === undefined ? {} : { stripeChargeId: found.stripeChargeId }),
+            ...(found.orderId === undefined ? {} : { orderId: found.orderId }),
+            ...(found.stripeAmount === undefined ? {} : { stripeAmount: found.stripeAmount }),
+            ...(found.recordedAmount === undefined ? {} : { recordedAmount: found.recordedAmount }),
+          })),
+        },
+      },
+      select: { id: true },
+    })
+
+    return created.id
+  },
+}

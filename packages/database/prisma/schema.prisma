@@ -761,6 +761,82 @@ model WebhookEvent {
   @@index([status, nextAttemptAt])
 }
 
+/// How a reconciliation run for one account came out.
+///
+/// `failed` is an outcome rather than an absent row: an account whose charges
+/// could not be read is not the same as one nobody looked at, and the whole
+/// point of the hourly job is that the second case is visible.
+enum ReconciliationOutcome {
+  clean
+  discrepant
+  failed
+}
+
+/// What diverged.
+///
+/// An enum, unlike Notification.kind, because the set is closed by the
+/// comparison rather than by what the product grows next — and because
+/// filtering on it is the point. An orphan charge pages on-call.
+enum DiscrepancyKind {
+  /// Stripe has a succeeded charge and we have no order for it.
+  orphan_charge
+  /// We have an order and Stripe has no charge behind it.
+  phantom_order
+  /// Both exist and the totals disagree.
+  amount_mismatch
+  /// Stripe shows a refund the order does not reflect.
+  refund_missing
+}
+
+/// One account's charges compared with our orders, for one window.
+model ReconciliationRun {
+  id              String @id @default(cuid())
+  stripeAccountId String
+
+  windowStart DateTime
+  windowEnd   DateTime
+
+  outcome        ReconciliationOutcome
+  chargesChecked Int
+  ordersChecked  Int
+  /// Why the run could not finish, when the outcome is `failed`.
+  lastError String?
+
+  /// Written once, when the run is over. The pair is how long it took.
+  startedAt  DateTime
+  finishedAt DateTime
+
+  discrepancies ReconciliationDiscrepancy[]
+
+  @@index([stripeAccountId, windowStart])
+  @@index([outcome, startedAt])
+}
+
+/// One thing that did not line up.
+model ReconciliationDiscrepancy {
+  id    String            @id @default(cuid())
+  runId String
+  run   ReconciliationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  kind DiscrepancyKind
+
+  /// Stripe's charge, where the discrepancy has one.
+  stripeChargeId String?
+  /// Our order, where it has one. No foreign key: see the migration.
+  orderId String?
+
+  /// What Stripe says, in minor units.
+  stripeAmount Int?
+  /// What we say, in minor units.
+  recordedAmount Int?
+  currency       String
+
+  detectedAt DateTime @default(now())
+
+  @@index([runId])
+  @@index([kind, detectedAt])
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Forms
 // ─────────────────────────────────────────────────────────────────────────────
