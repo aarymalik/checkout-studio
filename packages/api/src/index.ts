@@ -67,6 +67,8 @@ export type {
   WebhookHandler,
   WebhookHandlers,
 } from "./services/stripe/webhooks/dispatch"
+export { retryFailedWebhooks } from "./services/stripe/webhooks/retry"
+export type { RetryRun, RetrySummary } from "./services/stripe/webhooks/retry"
 export { readEvent } from "./services/stripe/webhooks/event"
 export type { EventOutcome, EventRefusal, StripeEvent } from "./services/stripe/webhooks/event"
 export { SIGNATURE_TOLERANCE_SECONDS, verifySignature } from "./services/stripe/webhooks/signature"

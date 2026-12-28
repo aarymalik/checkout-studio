@@ -269,6 +269,36 @@ export const webhookEventRepository = {
   },
 
   /**
+   * Stops trying a delivery, for a reason that is not a failed attempt.
+   *
+   * `markFailed` is how the schedule normally runs out, and it is the right
+   * answer whenever a handler ran and threw. This is for the case where no
+   * handler ran at all and none is going to — a claimed delivery whose type
+   * nothing handles any more, because a deploy removed the handler between
+   * the failure and the retry.
+   *
+   * Left alone, such a row keeps its `failed` status and a due date that
+   * expires, so every run after it claims the same delivery and gets the
+   * same nowhere. Advancing the schedule instead would get there eventually,
+   * but it would take another forty-six hours and would write a `lastError`
+   * describing an attempt that never happened.
+   *
+   * `attempts` is untouched, for the same reason claiming does not touch it:
+   * nothing was attempted. The count stays the number of handlers that
+   * actually ran.
+   */
+  async abandon(stripeEventId: string, reason: string): Promise<void> {
+    await prisma.webhookEvent.update({
+      where: { stripeEventId },
+      data: {
+        status: "abandoned",
+        lastError: reason.slice(0, REASON_LIMIT),
+        nextAttemptAt: null,
+      },
+    })
+  },
+
+  /**
    * Takes up to `limit` deliveries that are due to be tried again.
    *
    * stripe-integration.md § Retry & Backlog wants our own failures retried

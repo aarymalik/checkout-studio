@@ -796,6 +796,12 @@ Taking a due delivery off that queue is one statement — `FOR UPDATE SKIP LOCKE
 
 What holds a delivery for the minutes a handler then takes is not the lock, which lasts microseconds, but the lease: claiming pushes `nextAttemptAt` five minutes out, so the row stops being due. A worker that dies mid-handler therefore gets its work back when the lease expires, with no claimed state to sweep. The one failure the lease cannot bound is a handler that kills the process rather than throwing, which records no attempt, so the row never reaches `abandoned`; deliveries stop being claimed three days after they arrived, which is wider than the schedule and so never cuts a scheduled attempt short.
 
+A claimed delivery goes back through `dispatch` with the same handler map the live route uses, so a retry is a retry and not a second implementation of processing: the outcome is written by the same `markProcessed` and `markFailed`, and a delivery that needed two tries leaves a row indistinguishable from one that needed none. The claimed row carries exactly the four fields `StripeEvent` has, so nothing is re-parsed. Deliveries are worked one at a time — each is a Stripe round trip, usually against one merchant, and a backlog that drains slightly slower is a better failure than one that drains out of order.
+
+One outcome a retry must decide about is `unhandled`, which on this path is a contradiction: a row only reaches `failed` by a handler throwing, so a claimed delivery whose type nothing handles means a deploy removed that handler in between. Left as `dispatch` leaves it, the row would be claimed again on every run for ever, so the run abandons it with a reason saying so. That count should always be zero, and a run reporting otherwise is telling you a handler went missing.
+
+A failure to record an outcome is not caught. That is a database that cannot take writes, where the next delivery in the batch will fare no better, so the run stops and what it had claimed comes back when the leases expire.
+
 A delivery still at `received` is not claimed. That is a type nothing handles, or one still in flight, and retrying those would re-dispatch live work and rescan the unhandled for ever. Recovering a row whose process died before it either succeeded or failed needs an age threshold and a status of its own, and is not yet built.
 
 See [database.md](./database.md) § WebhookEvent for the schedule and what each status means.
