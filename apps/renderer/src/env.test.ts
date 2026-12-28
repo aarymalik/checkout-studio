@@ -52,6 +52,22 @@ describe("application environment", () => {
     expect(() => getEnv()).toThrow(/RESEND_API_KEY/)
   })
 
+  it("requires the secret that guards the retry endpoint", () => {
+    // A route that fell back to "none configured, let it through" would leave
+    // the payment backlog open to anybody, so there is no fallback to reach.
+    resetEnvForTesting()
+    vi.stubEnv("WEBHOOK_RETRY_SECRET", undefined)
+
+    expect(() => getEnv()).toThrow(/WEBHOOK_RETRY_SECRET/)
+  })
+
+  it("refuses a retry secret short enough to guess", () => {
+    resetEnvForTesting()
+    vi.stubEnv("WEBHOOK_RETRY_SECRET", "short")
+
+    expect(() => getEnv()).toThrow(/WEBHOOK_RETRY_SECRET/)
+  })
+
   it("requires a sender address", () => {
     resetEnvForTesting()
     vi.stubEnv("EMAIL_FROM", undefined)
