@@ -835,6 +835,18 @@ Any orphan charge pages on-call
 
 An orphan charge means a customer paid and we have no record. That is the scenario the entire architecture exists to prevent, and the reconciliation job exists to catch the cases where prevention failed.
 
+The report is `ReconciliationRun` and `ReconciliationDiscrepancy`; see [database.md](./database.md) for why a run that found nothing still leaves a row.
+
+`listCharges` is the Stripe half, and the first paginated read in the codebase — everything before it retrieves one object by id. Two things about a list matter here. It arrives in pages, and it can be arbitrarily long.
+
+A truncated listing must never be compared, which is why the listing says whether it is one. The comparison asks whether there is an order for each charge and a charge for each order; if some of an account's charges were not read, every order behind them looks like an order with no charge. A partial read does not produce a smaller answer, it produces a wrong one — a critical alert, about the merchants who are busiest. So running out of page budget is reported, and the caller records a failed run rather than comparing what it got.
+
+Succeeded is filtered on our side, because `/v1/charges` takes `created`, `customer`, `payment_intent` and `transfer_group`, and no status. The page budget is therefore spent on all of an account's charges rather than on the ones that will be compared, so an account with a card problem spends it faster than its order count suggests.
+
+The window is half open — `created[gte]` and `created[lt]` — so consecutive windows neither overlap nor leave a gap. One charge counted twice is a discrepancy nobody can explain.
+
+Charges are listed on the merchant's account. Asked without the header, Stripe lists the platform's own and says the window was empty, which reads as "this merchant took no money" — wrong in the most dangerous direction available.
+
 ---
 
 # Failure Modes
