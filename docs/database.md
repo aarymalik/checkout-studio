@@ -697,6 +697,53 @@ A delivery stops being claimed three days after it arrived. The schedule is shor
 
 ---
 
+## ReconciliationRun · ReconciliationDiscrepancy
+
+What the hourly job found, per [stripe-integration.md](./stripe-integration.md) § Reconciliation's "discrepancies written to a reconciliation report".
+
+ReconciliationRun fields:
+
+- id
+- stripeAccountId
+- windowStart
+- windowEnd
+- outcome (`clean` · `discrepant` · `failed`)
+- chargesChecked
+- ordersChecked
+- lastError
+- startedAt
+- finishedAt
+
+ReconciliationDiscrepancy fields:
+
+- id
+- runId
+- kind (`orphan_charge` · `phantom_order` · `amount_mismatch` · `refund_missing`)
+- stripeChargeId
+- orderId
+- stripeAmount
+- recordedAmount
+- currency
+- detectedAt
+
+A run with no discrepancies still gets a row. That is the point of the table rather than an oversight: without it, "nothing diverged" and "the job never ran" are the same observation, and an environment where nothing is checked looks exactly like one where everything is fine — which is the failure the hourly job exists to rule out, so it may not be the failure the report has.
+
+A run is per connected account, not per invocation. The spec reconciles "for each connected account with activity in the window", and the question worth answering a week later is whether _this merchant_ was checked. The invocation is recoverable from the window its rows share.
+
+`failed` is an outcome for the same reason. One account's charges being unreadable is not grounds for recording nothing about it, and a run that threw and left no row would be indistinguishable from an account nobody looked at. A run that found something and _then_ failed is reported as `failed`, keeping both — getting part way and losing the connection is ordinary, and the failure is the more important half to surface.
+
+The row is written once, when the run is over, so `startedAt` and `finishedAt` are both passed and the pair is how long the account took. Opening a row first and closing it later would buy the case where the process is killed mid-account, at the price of an outcome that means nothing yet and open rows that something must interpret. Every failure the process survives is already a `failed` row, and the next window checks the account again.
+
+The outcome is derived from what was found rather than asserted by the caller, because it is a restatement of the other fields and a caller that could disagree with them eventually would.
+
+Both enums are real enums, unlike `Notification.kind`. That column is text because an enum makes every new kind a migration and nothing joins on it; these are the opposite on both counts — the sets are closed by the comparison rather than by what the product grows next, and filtering on them is the whole point, since "any orphan charge pages on-call" is a query.
+
+`orderId` carries no foreign key, following `Notification` and `AuditLog`. A discrepancy records what was observed at a moment, and an order removed afterwards does not unobserve it — while a cascade would delete the evidence that something was wrong with that very order. `runId` does cascade: a discrepancy without the run that found it is not a record of anything.
+
+Re-running a window is allowed and writes a second run. The report is a record of observations, and two runs observing the same orphan charge made two observations rather than a conflict.
+
+---
+
 ## Subscription
 
 Our own billing, on our platform Stripe account. Specified in [pricing-billing.md](./pricing-billing.md), together with UsageRecord and BillingEvent.

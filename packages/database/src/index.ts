@@ -22,6 +22,13 @@ export type {
   StoredCheckoutSession,
 } from "./repositories/checkoutSession"
 
+export { reconciliationRepository } from "./repositories/reconciliation"
+export type {
+  DiscrepancyKind,
+  FinishedRun,
+  NewDiscrepancy,
+  ReconciliationOutcome,
+} from "./repositories/reconciliation"
 export { webhookEventRepository } from "./repositories/webhookEvent"
 export type { ClaimedWebhook, ReceivedWebhook, WebhookSource } from "./repositories/webhookEvent"
 
