@@ -857,6 +857,32 @@ Stripe's `created` is when the charge happened. Our `Order.createdAt` is when th
 
 That asymmetry is why the windows cannot simply match. Comparing identical windows on both sides would make a charge at 11:59:59 whose order landed at 12:00:01 an orphan charge in one window and a phantom order in the next: two critical alerts about one payment that was recorded correctly. The widening belongs to the caller, which is why neither `listCharges` nor `findForReconciliation` applies one — each takes the window it is given.
 
+## The comparison
+
+`compare` is the middle of the diagram and nothing else: no reads, no writes, no clock. It takes the two listings and returns what they settle between them, which makes every case above testable without a Stripe account or a database.
+
+The join is the payment intent, never the window and never the amount. A charge the merchant took themselves cannot settle an order of ours, and matching on anything looser would let an unrelated payment excuse an order Stripe has no money behind.
+
+A charge with no `payment_intent` is skipped entirely. It was taken some other way on an account the merchant may use for anything, so there is no order of ours to look for.
+
+### An unmatched charge is not yet an orphan
+
+The one question the two listings cannot settle. A succeeded charge with an intent and no order of ours is either the case the whole architecture exists to prevent — a customer paid and we have no record — or a payment the merchant took through their own integration, on an account that is theirs to use for anything.
+
+Guessing either way is wrong in a way that matters. Calling them all orphans pages on-call every hour for every merchant who also sends invoices, and an alert that fires constantly is an alert nobody reads — which costs us precisely the alert this section cares most about. Calling none of them orphans is worse.
+
+So `compare` returns them named rather than classified, in `unmatchedCharges`. The intent's metadata is what answers it: `intents/create.ts` writes `pageId` on every intent we open, so retrieving the intent says whose payment it was. That is one API call per unmatched charge — none at all in a healthy account, and in a broken one exactly where the budget belongs. The call is the caller's; `compare` makes none.
+
+### A fifth kind
+
+The four kinds assume a refunded total only grows. Stripe's can fall: a refund that fails after being issued, or one reversed when a dispute resolves, lowers `amount_refunded` on the charge. Our `Order.amountRefunded` is set from whatever the last delivery said, so the order can end up claiming more money went back to the customer than actually did.
+
+That is the opposite of `refund_missing` and cannot honestly be filed as it, nor as `amount_mismatch`, whose two figures are an order's total and a charge's amount. So `refund_overstated` exists. Saying nothing is the one outcome the report is there to rule out.
+
+### What a currency divergence becomes
+
+A discrepancy holds one currency, and that one is ours. A charge and its order denominated differently are therefore reported as an `amount_mismatch` whose row shows two numbers that look comparable and are not, and whose refunds are not compared at all. `verifyPayment` refuses a currency divergence before an order exists, so this is a should-never-happen that is still worth alerting on rather than a case worth a column.
+
 ---
 
 # Failure Modes

@@ -251,3 +251,48 @@ describe("recording a run", () => {
     expect(await prisma.reconciliationDiscrepancy.count()).toBe(0)
   })
 })
+
+/**
+ * The kind the spec's four do not cover.
+ *
+ * An enum value the database will not accept is a kind the comparison can
+ * name and the report cannot hold, which would turn a divergence into a
+ * failed write — the quietest way possible to lose the thing being reported.
+ */
+describe("a refund we hold and Stripe does not", () => {
+  it("is a kind the report can store", async () => {
+    const id = await reconciliationRepository.record(
+      run({
+        discrepancies: [
+          {
+            kind: "refund_overstated",
+            stripeChargeId: "ch_reversed",
+            orderId: "ord_1",
+            stripeAmount: 0,
+            recordedAmount: 4_000,
+            currency: "gbp",
+          },
+        ],
+      }),
+    )
+
+    expect((await stored(id))?.discrepancies).toMatchObject([
+      {
+        kind: "refund_overstated",
+        stripeChargeId: "ch_reversed",
+        orderId: "ord_1",
+        stripeAmount: 0,
+        recordedAmount: 4_000,
+        currency: "gbp",
+      },
+    ])
+  })
+
+  it("makes the run discrepant, as any other finding does", async () => {
+    const id = await reconciliationRepository.record(
+      run({ discrepancies: [{ kind: "refund_overstated", currency: "gbp" }] }),
+    )
+
+    expect((await stored(id))?.outcome).toBe("discrepant")
+  })
+})

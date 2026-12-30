@@ -722,7 +722,7 @@ ReconciliationDiscrepancy fields:
 
 - id
 - runId
-- kind (`orphan_charge` · `phantom_order` · `amount_mismatch` · `refund_missing`)
+- kind (`orphan_charge` · `phantom_order` · `amount_mismatch` · `refund_missing` · `refund_overstated`)
 - stripeChargeId
 - orderId
 - stripeAmount
@@ -741,6 +741,8 @@ The row is written once, when the run is over, so `startedAt` and `finishedAt` a
 The outcome is derived from what was found rather than asserted by the caller, because it is a restatement of the other fields and a caller that could disagree with them eventually would.
 
 Both enums are real enums, unlike `Notification.kind`. That column is text because an enum makes every new kind a migration and nothing joins on it; these are the opposite on both counts — the sets are closed by the comparison rather than by what the product grows next, and filtering on them is the whole point, since "any orphan charge pages on-call" is a query.
+
+`refund_overstated` is the one kind the spec does not name, and the migration that added it is what "closed by the comparison" costs. [stripe-integration.md](./stripe-integration.md) § Reconciliation has the reasoning: Stripe's refunded total can fall when a refund fails or is reversed, ours is set from whatever the last delivery said, and the resulting divergence is the opposite of `refund_missing` rather than an instance of it.
 
 `orderId` carries no foreign key, following `Notification` and `AuditLog`. A discrepancy records what was observed at a moment, and an order removed afterwards does not unobserve it — while a cascade would delete the evidence that something was wrong with that very order. `runId` does cascade: a discrepancy without the run that found it is not a record of anything.
 

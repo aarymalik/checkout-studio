@@ -788,6 +788,8 @@ enum DiscrepancyKind {
   amount_mismatch
   /// Stripe shows a refund the order does not reflect.
   refund_missing
+  /// The order claims a refund Stripe does not show. A failed or reversed one.
+  refund_overstated
 }
 
 /// One account's charges compared with our orders, for one window.
