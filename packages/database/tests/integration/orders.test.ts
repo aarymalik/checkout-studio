@@ -1376,3 +1376,278 @@ describe("who to tell that an order was disputed", () => {
     expect((await orderRepository.findDisputeNotice("pi_2"))?.email).toBe(owner.email)
   })
 })
+
+/**
+ * Our half of § Reconciliation.
+ *
+ * The spec lists "our orders for the period" beside Stripe's charges, for
+ * each connected account. Two things decide whether that listing can be
+ * trusted. It must hold every order the account took in the window and no
+ * other account's, because an order attributed to the wrong merchant is a
+ * phantom order there and an orphan charge here. And it must say when it is
+ * not all of them — a partial read of our side makes the charges behind the
+ * missing orders look like charges nobody recorded, which is the alert that
+ * pages on-call.
+ */
+describe("the orders one account took in a window", () => {
+  const WINDOW = {
+    start: new Date("2026-06-15T11:00:00.000Z"),
+    end: new Date("2026-06-15T12:00:00.000Z"),
+  }
+
+  /** Moves an order to a moment, which `record` has no business accepting. */
+  async function at(id: string, createdAt: Date): Promise<void> {
+    await prisma.order.update({ where: { id }, data: { createdAt } })
+  }
+
+  it("gives back what the comparison needs about each order", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture, { stripePaymentIntentId: "pi_window" })
+
+    await at(id, new Date("2026-06-15T11:30:00.000Z"))
+
+    const listing = await orderRepository.findForReconciliation("acct_merchant", WINDOW)
+
+    expect(listing.orders).toStrictEqual([
+      {
+        id,
+        stripePaymentIntentId: "pi_window",
+        currency: "GBP",
+        total: 10_000,
+        amountRefunded: 0,
+      },
+    ])
+  })
+
+  it("says nothing was left out when nothing was", async () => {
+    const fixture = await aCheckout()
+
+    await at(await anOrder(fixture), new Date("2026-06-15T11:30:00.000Z"))
+
+    expect((await orderRepository.findForReconciliation("acct_merchant", WINDOW)).truncated).toBe(
+      false,
+    )
+  })
+
+  it("leaves out another merchant's orders", async () => {
+    const mine = await aCheckout()
+    const theirs = await aCheckout()
+
+    await at(await anOrder(mine, { stripePaymentIntentId: "pi_mine" }), WINDOW.start)
+    await at(
+      await anOrder(theirs, {
+        stripeAccountId: "acct_somebody_else",
+        stripePaymentIntentId: "pi_theirs",
+      }),
+      WINDOW.start,
+    )
+
+    const listing = await orderRepository.findForReconciliation("acct_merchant", WINDOW)
+
+    expect(listing.orders.map((order) => order.stripePaymentIntentId)).toStrictEqual(["pi_mine"])
+  })
+
+  it("includes an order at the moment the window opens", async () => {
+    const fixture = await aCheckout()
+
+    await at(await anOrder(fixture), WINDOW.start)
+
+    expect(
+      (await orderRepository.findForReconciliation("acct_merchant", WINDOW)).orders,
+    ).toHaveLength(1)
+  })
+
+  it("excludes an order at the moment the window closes", async () => {
+    const fixture = await aCheckout()
+
+    await at(await anOrder(fixture), WINDOW.end)
+
+    expect(
+      (await orderRepository.findForReconciliation("acct_merchant", WINDOW)).orders,
+    ).toStrictEqual([])
+  })
+
+  it("excludes an order from before the window", async () => {
+    const fixture = await aCheckout()
+
+    await at(await anOrder(fixture), new Date("2026-06-15T10:59:59.999Z"))
+
+    expect(
+      (await orderRepository.findForReconciliation("acct_merchant", WINDOW)).orders,
+    ).toStrictEqual([])
+  })
+
+  it("gives them oldest first", async () => {
+    const first = await aCheckout()
+    const second = await aCheckout(first)
+    const third = await aCheckout(first)
+
+    await at(
+      await anOrder(second, { stripePaymentIntentId: "pi_middle" }),
+      new Date("2026-06-15T11:30:00.000Z"),
+    )
+    await at(
+      await anOrder(third, { stripePaymentIntentId: "pi_last" }),
+      new Date("2026-06-15T11:45:00.000Z"),
+    )
+    await at(
+      await anOrder(first, { stripePaymentIntentId: "pi_first" }),
+      new Date("2026-06-15T11:15:00.000Z"),
+    )
+
+    const listing = await orderRepository.findForReconciliation("acct_merchant", WINDOW)
+
+    expect(listing.orders.map((order) => order.stripePaymentIntentId)).toStrictEqual([
+      "pi_first",
+      "pi_middle",
+      "pi_last",
+    ])
+  })
+
+  /*
+   * A refunded order is still an order Stripe holds a charge for. Filtering
+   * on status would turn one into a charge nobody recorded, which is the
+   * loudest thing this job can say.
+   */
+  it("counts a refunded order, and reports what it says was refunded", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    await orderRepository.recordRefund({ stripePaymentIntentId: "pi_1", amountRefunded: 10_000 })
+    await at(id, new Date("2026-06-15T11:30:00.000Z"))
+
+    const listing = await orderRepository.findForReconciliation("acct_merchant", WINDOW)
+
+    expect(listing.orders).toStrictEqual([
+      {
+        id,
+        stripePaymentIntentId: "pi_1",
+        currency: "GBP",
+        total: 10_000,
+        amountRefunded: 10_000,
+      },
+    ])
+  })
+
+  it("counts a disputed order", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    await orderRepository.recordDispute({ stripePaymentIntentId: "pi_1", disputeStatus: "open" })
+    await at(id, new Date("2026-06-15T11:30:00.000Z"))
+
+    expect(
+      (await orderRepository.findForReconciliation("acct_merchant", WINDOW)).orders.map(
+        (order) => order.id,
+      ),
+    ).toStrictEqual([id])
+  })
+
+  /*
+   * Unlike `findForRefund`. The charge is on Stripe's side whatever became
+   * of the checkout, so leaving the order out would not hide the payment,
+   * only our record of it.
+   */
+  it("counts an order whose project was thrown away", async () => {
+    const fixture = await aCheckout()
+    const id = await anOrder(fixture)
+
+    await at(id, new Date("2026-06-15T11:30:00.000Z"))
+    await prisma.project.update({ where: { id: fixture.projectId }, data: { deletedAt: NOW } })
+
+    expect(
+      (await orderRepository.findForReconciliation("acct_merchant", WINDOW)).orders.map(
+        (order) => order.id,
+      ),
+    ).toStrictEqual([id])
+  })
+
+  it("gives nothing for an account that took no money", async () => {
+    const fixture = await aCheckout()
+
+    await at(await anOrder(fixture), new Date("2026-06-15T11:30:00.000Z"))
+
+    expect(
+      await orderRepository.findForReconciliation("acct_never_connected", WINDOW),
+    ).toStrictEqual({ orders: [], truncated: false })
+  })
+})
+
+/**
+ * The ceiling, which needs more orders than a fixture can build.
+ *
+ * Five thousand and one rows go in with one statement: a window this size is
+ * not something a merchant reaches through the product, and the question
+ * being asked is only whether the read stops and says so. Everything about
+ * the rows but their count and their account is irrelevant to it.
+ */
+describe("a window with more orders than can be read", () => {
+  const WINDOW = {
+    start: new Date("2026-06-15T11:00:00.000Z"),
+    end: new Date("2026-06-15T12:00:00.000Z"),
+  }
+
+  /** `count` orders for one account, a second apart from the window's start. */
+  async function manyOrders(fixture: Fixture, account: string, count: number): Promise<void> {
+    await prisma.$executeRawUnsafe(
+      `
+        INSERT INTO "Order" (
+          id, "pageId", "revisionId", "stripeAccountId", "stripePaymentIntentId",
+          currency, subtotal, total, "createdAt", "updatedAt"
+        )
+        SELECT
+          'ord_' || $1 || '_' || n,
+          $2, $3, $1,
+          'pi_' || $1 || '_' || n,
+          'GBP', 10000, 10000,
+          $4::timestamp + (n * interval '1 millisecond'),
+          $4::timestamp
+        FROM generate_series(1, $5::int) AS n
+      `,
+      account,
+      fixture.pageId,
+      fixture.revisionId,
+      WINDOW.start,
+      count,
+    )
+  }
+
+  it("reads the limit and says there is more", async () => {
+    const fixture = await aCheckout()
+
+    await manyOrders(fixture, "acct_busy", 5_001)
+
+    const listing = await orderRepository.findForReconciliation("acct_busy", WINDOW)
+
+    expect(listing.orders).toHaveLength(5_000)
+    expect(listing.truncated).toBe(true)
+  })
+
+  /*
+   * The row the read asks for beyond the limit is what tells these two
+   * cases apart. Without it, a window holding exactly the limit would be
+   * reported as a window that had been cut short, and a complete run would
+   * be recorded as a failure.
+   */
+  it("reads a window holding exactly the limit without calling it cut short", async () => {
+    const fixture = await aCheckout()
+
+    await manyOrders(fixture, "acct_busy", 5_000)
+
+    const listing = await orderRepository.findForReconciliation("acct_busy", WINDOW)
+
+    expect(listing.orders).toHaveLength(5_000)
+    expect(listing.truncated).toBe(false)
+  })
+
+  it("keeps the oldest of a window it could not finish", async () => {
+    const fixture = await aCheckout()
+
+    await manyOrders(fixture, "acct_busy", 5_001)
+
+    const listing = await orderRepository.findForReconciliation("acct_busy", WINDOW)
+
+    expect(listing.orders[0]?.stripePaymentIntentId).toBe("pi_acct_busy_1")
+    expect(listing.orders.at(-1)?.stripePaymentIntentId).toBe("pi_acct_busy_5000")
+  })
+})

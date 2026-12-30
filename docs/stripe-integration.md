@@ -847,6 +847,16 @@ The window is half open — `created[gte]` and `created[lt]` — so consecutive 
 
 Charges are listed on the merchant's account. Asked without the header, Stripe lists the platform's own and says the window was empty, which reads as "this merchant took no money" — wrong in the most dangerous direction available.
 
+`orderRepository.findForReconciliation` is our half, shaped as the mirror of `listCharges`: the same half-open window, the same explicit account, and the same `truncated` flag. It has a ceiling too, at the same five thousand, though our side is a database read rather than fifty API calls. An account with more orders than that in one window has at least as many charges, so the Stripe side will have given up first; the limit is there so an unanticipated window cannot pull unbounded rows into one process.
+
+No status filter, and no exclusion for a deleted project. A refunded or disputed order is still an order Stripe holds a charge for, and the charge is on Stripe's side whatever became of the checkout — so leaving either out would not hide the payment, only our record of it, and would report an orphan charge about a payment that reconciled perfectly.
+
+## The two sides are keyed on different clocks
+
+Stripe's `created` is when the charge happened. Our `Order.createdAt` is when the webhook handler wrote the row, which is seconds later on a first delivery and up to the retry schedule's full span — about forty-six hours — on one that had to be retried. A charge is therefore always at or before its order, never after.
+
+That asymmetry is why the windows cannot simply match. Comparing identical windows on both sides would make a charge at 11:59:59 whose order landed at 12:00:01 an orphan charge in one window and a phantom order in the next: two critical alerts about one payment that was recorded correctly. The widening belongs to the caller, which is why neither `listCharges` nor `findForReconciliation` applies one — each takes the window it is given.
+
 ---
 
 # Failure Modes
