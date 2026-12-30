@@ -633,6 +633,8 @@ model Order {
   @@index([customerId])
   @@index([createdAt])
   @@index([status])
+  /// Reconciliation: one account's orders over a window.
+  @@index([stripeAccountId, createdAt])
 }
 
 enum OrderItemKind {

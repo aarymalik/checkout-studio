@@ -508,6 +508,10 @@ A settled dispute is never moved back to `open` or `none`, and the guard is in t
 
 `ip`, `userAgent`, and `formData` are dispute evidence. They are part of the financial record and follow its retention, not the 7-day telemetry retention in [observability.md](./observability.md).
 
+`(stripeAccountId, createdAt)` is indexed for [stripe-integration.md](./stripe-integration.md) § Reconciliation, which reads one connected account's orders over a window every hour. The account is the equality and the window the range, so Postgres descends to one merchant and walks only that merchant's orders in time order — which is the order the listing wants, so the sort is free.
+
+Without it the query is not a table scan; the planner uses `createdAt` and filters on the account. That bounds the window but not the platform: each account's run reads every account's orders in the window and throws nearly all of them away, so one hourly run costs the platform's whole hourly volume times the number of connected accounts. The single-column `createdAt` index stays for the question the composite cannot answer — orders across every account over a period — and is the cheaper index for it.
+
 ---
 
 ## OrderItem

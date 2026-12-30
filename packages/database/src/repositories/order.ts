@@ -267,6 +267,71 @@ export type OrderStatus = "paid" | "refund_pending" | "partially_refunded" | "re
 export type RefundMark = "marked" | "overtaken"
 
 /**
+ * The half-open period a reconciliation run covers.
+ *
+ * Mirrors `ChargeWindow` on the Stripe side: `start` inclusive, `end`
+ * exclusive, so consecutive windows neither overlap nor leave a gap. One
+ * order counted twice is a discrepancy nobody can explain.
+ */
+export interface ReconciliationWindow {
+  start: Date
+  end: Date
+}
+
+/**
+ * One of our orders, as reconciliation needs to see it.
+ *
+ * docs/stripe-integration.md § Reconciliation lists our orders for the
+ * period against Stripe's charges. Every field is something the comparison
+ * does with it: `stripePaymentIntentId` is what a charge is matched on, `id`
+ * is what a discrepancy names, `total` and `amountRefunded` are the two
+ * figures that can disagree, and `currency` is on every discrepancy because
+ * all of them are about money.
+ *
+ * `createdAt` is deliberately absent. It chose which orders are here and has
+ * nothing left to say. Unlike a charge, an order cannot be waiting on
+ * anything — the payment it records has already happened and the row is the
+ * last step — so there is no grace period for a caller to apply to it.
+ */
+export interface ReconcilableOrder {
+  id: string
+  stripePaymentIntentId: string
+  currency: string
+  /** What we charged, in minor units. */
+  total: number
+  /** What we have recorded as refunded, in minor units. */
+  amountRefunded: number
+}
+
+/**
+ * The orders in a window, and whether that is all of them.
+ *
+ * Shaped like `ChargeListing` and flagged for the same reason: a partial read
+ * of either side does not produce a smaller answer, it produces a wrong one.
+ * Orders missing from this listing make the charges behind them look like
+ * charges with no order — an orphan charge, which § Reconciliation pages
+ * on-call for. So truncation is reported, and the caller records a failed run
+ * rather than comparing what it got.
+ */
+export interface OrderListing {
+  orders: readonly ReconcilableOrder[]
+  truncated: boolean
+}
+
+/**
+ * The most orders one account's window may hold before the read is refused.
+ *
+ * A backstop rather than a policy. The Stripe side reads at most
+ * `PAGE_SIZE * PAGE_LIMIT` charges, and an account with more orders than that
+ * in one window necessarily has at least as many charges, so in practice the
+ * charge side gives up first and this is never the binding limit. It is here
+ * so that a window nobody anticipated cannot pull an unbounded number of rows
+ * into one process, and it agrees with that product so that neither side is
+ * the surprising one.
+ */
+const RECONCILIATION_LIMIT = 5_000
+
+/**
  * What a refunded total says an order is now.
  *
  * Nothing refunded leaves it `paid`, which only matters because the figure
@@ -669,6 +734,60 @@ export const orderRepository = {
     const { page, ...facts } = order
 
     return { ...facts, projectId: page.projectId }
+  },
+
+  /**
+   * Our side of § Reconciliation: the orders one account took in a window.
+   *
+   * Not tenant-scoped, and keyed on the connected account rather than the
+   * project, for the reason `reconciliationRepository` gives: Stripe's charges
+   * are keyed on the account, one account can serve several projects, and the
+   * caller is a scheduled job with no tenant.
+   *
+   * ## Every order counts
+   *
+   * No status filter. A refunded order is still an order Stripe holds a charge
+   * for, and leaving it out would turn it into a charge with no order of ours
+   * — an orphan charge, reported about a payment that reconciled perfectly.
+   *
+   * A deleted project's orders count too, unlike `findForRefund`. § Connect
+   * Disconnection keeps order history because those records are needed years
+   * later, and the money behind them was taken whatever became of the checkout
+   * afterwards. Stripe will list the charge either way, so excluding the order
+   * would not hide the payment, only our record of it.
+   *
+   * ## One more row than the limit
+   *
+   * The read asks for `RECONCILIATION_LIMIT + 1`, so that "exactly the limit"
+   * and "more than the limit" are different answers. Taking the limit exactly
+   * and calling it truncated would fail a run that had in fact read
+   * everything.
+   */
+  async findForReconciliation(
+    stripeAccountId: string,
+    window: ReconciliationWindow,
+  ): Promise<OrderListing> {
+    const rows = await prisma.order.findMany({
+      where: {
+        stripeAccountId,
+        createdAt: { gte: window.start, lt: window.end },
+      },
+      select: {
+        id: true,
+        stripePaymentIntentId: true,
+        currency: true,
+        total: true,
+        amountRefunded: true,
+      },
+      orderBy: { createdAt: "asc" },
+      take: RECONCILIATION_LIMIT + 1,
+    })
+
+    if (rows.length > RECONCILIATION_LIMIT) {
+      return { orders: rows.slice(0, RECONCILIATION_LIMIT), truncated: true }
+    }
+
+    return { orders: rows, truncated: false }
   },
 
   /**
