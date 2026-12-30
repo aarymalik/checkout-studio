@@ -1,0 +1,19 @@
+-- A refund we hold and Stripe does not.
+--
+-- stripe-integration.md § Reconciliation names four kinds, and they assume a
+-- refunded total only ever grows: "Refund not reflected -> warning,
+-- auto-correct". Stripe's figure can also fall. A refund that fails after
+-- being issued, or one reversed when a dispute is resolved, lowers
+-- `amount_refunded` on the charge -- and our `Order.amountRefunded` is set
+-- from whatever the last delivery said, so it can end up claiming more money
+-- went back to the customer than actually did.
+--
+-- That is the opposite of `refund_missing` and cannot honestly be filed as
+-- it, nor as `amount_mismatch`, whose figures are the order's total and the
+-- charge's amount. Without a kind of its own the comparison would have to
+-- either mislabel it or say nothing -- and saying nothing is the one failure
+-- the report exists to rule out.
+--
+-- Added in its own migration and not used by anything in it. Postgres allows
+-- a new enum value inside a transaction, but not its use in the same one.
+ALTER TYPE "DiscrepancyKind" ADD VALUE 'refund_overstated';

@@ -41,6 +41,17 @@ export type DiscrepancyKind =
   | "amount_mismatch"
   /** Stripe shows a refund the order does not reflect. */
   | "refund_missing"
+  /**
+   * The order claims a refund Stripe does not show.
+   *
+   * The spec's four kinds assume a refunded total only grows. Stripe's can
+   * fall — a refund that fails after being issued, or one reversed when a
+   * dispute is resolved — and ours is set from whatever the last delivery
+   * said, so the order can claim more went back than did. Not
+   * `refund_missing`, which is the opposite, and not `amount_mismatch`,
+   * whose figures are a total and a charge.
+   */
+  | "refund_overstated"
 
 /**
  * One thing that did not line up.
