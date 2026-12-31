@@ -60,8 +60,18 @@ export interface Comparison {
    */
   discrepancies: NewDiscrepancy[]
   /** Succeeded charges with an intent and no order. See above. */
-  unmatchedCharges: ListedCharge[]
+  unmatchedCharges: UnmatchedCharge[]
 }
+
+/**
+ * A charge with an order to look for and none found.
+ *
+ * The intent is non-null by construction: a charge without one was taken
+ * some other way and is never a question. Narrowing it here rather than
+ * leaving the caller to re-check a case that cannot reach it — the
+ * alternative is an unreachable branch in everything downstream.
+ */
+export type UnmatchedCharge = ListedCharge & { paymentIntentId: string }
 
 /**
  * Stripe writes currencies in lower case and a merchant sets them however
@@ -84,7 +94,7 @@ export function compare(
   }
 
   const discrepancies: NewDiscrepancy[] = []
-  const unmatchedCharges: ListedCharge[] = []
+  const unmatchedCharges: UnmatchedCharge[] = []
   const matched = new Set<string>()
 
   for (const charge of charges) {
@@ -93,12 +103,14 @@ export function compare(
      * way on an account that is theirs to use. There is no order of ours to
      * look for, and nothing about it to report.
      */
-    if (charge.paymentIntentId === null) continue
+    const { paymentIntentId } = charge
 
-    const order = byIntent.get(charge.paymentIntentId)
+    if (paymentIntentId === null) continue
+
+    const order = byIntent.get(paymentIntentId)
 
     if (order === undefined) {
-      unmatchedCharges.push(charge)
+      unmatchedCharges.push({ ...charge, paymentIntentId })
       continue
     }
 
