@@ -873,6 +873,18 @@ Guessing either way is wrong in a way that matters. Calling them all orphans pag
 
 So `compare` returns them named rather than classified, in `unmatchedCharges`. The intent's metadata is what answers it: `intents/create.ts` writes `pageId` on every intent we open, so retrieving the intent says whose payment it was. That is one API call per unmatched charge — none at all in a healthy account, and in a broken one exactly where the budget belongs. The call is the caller's; `compare` makes none.
 
+`attributeCharges` is that call. An intent carrying a `pageId` was opened by a checkout of ours, so its charge is an `orphan_charge`; an intent carrying none was the merchant's own and is not reported at all. An empty string is not a page id — Stripe will store one, and a bare presence check would report an orphan for a payment that names nothing.
+
+An orphan names no order and no recorded amount, because there are none, and carries Stripe's currency rather than ours — ours is the thing that is missing.
+
+### What stops it, and what it refuses to start
+
+A refusal from Stripe stops the attribution where it stands, keeping the orphans already established and returning a reason the caller records as `lastError`. The run is `failed` and the report holds both, which is what `record` takes a reason and discrepancies together for. Stopping rather than continuing is about what a refusal can be: a 403 means the connection was revoked and a 429 means we are being rate limited, both of which apply to every remaining charge — and in the second case two hundred more calls are the very thing being complained about. A 404 on an intent a charge named is the one isolated case, and it is permanent, so carrying on would lengthen the list without changing the run's outcome.
+
+An outage is not reported, it is raised. `stripeCall` throws on a 5xx, a timeout and a refused connection, and returns a refusal only for a 4xx or an unreadable 200, so Stripe being down leaves `attributeCharges` as an exception for the caller to record a failed run from — as it already does for anything else that throws mid-run. Absorbing it into the per-charge reason would hide an outage inside a sentence about one payment.
+
+There is also a ceiling: two hundred unmatched charges in one window, past which nothing is asked and the run fails. A merchant may connect an account they already use heavily for their own business and take a few sales a week through a checkout of ours; every one of their own charges is unmatched, every hour, forever. The consequence is worth stating plainly — such an account is never reconciled and its report says so every hour until somebody looks, which is the right outcome, because an account with two hundred unmatched charges in an hour is either in serious trouble or not really being used for Checkout Studio.
+
 ### A fifth kind
 
 The four kinds assume a refunded total only grows. Stripe's can fall: a refund that fails after being issued, or one reversed when a dispute resolves, lowers `amount_refunded` on the charge. Our `Order.amountRefunded` is set from whatever the last delivery said, so the order can end up claiming more money went back to the customer than actually did.
