@@ -891,6 +891,36 @@ The four kinds assume a refunded total only grows. Stripe's can fall: a refund t
 
 That is the opposite of `refund_missing` and cannot honestly be filed as it, nor as `amount_mismatch`, whose two figures are an order's total and a charge's amount. So `refund_overstated` exists. Saying nothing is the one outcome the report is there to rule out.
 
+### One account's turn
+
+`reconcileAccount` is the assembly: list both sides, compare, ask Stripe about what did not match, write one row. Every path through it writes a row, including the ones that could not finish, because an account nobody could check and an account nobody checked must not look the same in the report. The one failure allowed out is the database refusing the write, since there is then nowhere left to record anything.
+
+A refusal from Stripe, a truncated charge listing, a truncated order listing and an unreachable Stripe are all `failed` runs with `chargesChecked` and `ordersChecked` at zero — nothing was compared, and a row claiming otherwise would be worse than no row.
+
+### Only the charge window is widened
+
+The order listing is asked for the exact window. The charge listing reaches back fifteen minutes past it, so that a charge at 11:59:59 whose order landed at 12:00:01 is found by the run that owns the order rather than becoming an orphan charge in one window and a phantom order in the next.
+
+Fifteen minutes and not seventy-two hours, which is what the retry schedule's reach would suggest. `listCharges` reads at most `PAGE_SIZE * PAGE_LIMIT` charges, so widening to the retry window multiplies the charges read per run by about seventy-two: an account taking more than roughly seventy charges an hour would exceed the ceiling, be reported as truncated, and fail every single run. The cure would destroy reconciliation for precisely the merchants who most need it.
+
+The grace is on the charges alone. Widening the order window as well would make every order in the overlap whose charge is older still an order with no charge, for the sake of a boundary that had already been handled.
+
+### A finding belongs to the run whose window holds the thing it is about
+
+Charge-side findings are reported only for charges inside the exact window; the grace region is matched against and then dropped. Orders need no such rule, since their window is already the exact one.
+
+The small reason is duplication: a charge in the overlap was already reported by the previous run, and reporting it again would raise the same amount mismatch twice.
+
+The larger reason is the attribution ceiling. A merchant who uses their Stripe account for their own business has every one of their own charges unmatched, forever. Asking Stripe about the grace region's worth of them as well would spend a budget of two hundred on charges this run is not answering for.
+
+### The gap this leaves
+
+An order written hours after its charge by a delivery that was retried for a long time leaves that charge reading as an orphan. Fifteen minutes covers a prompt delivery and the schedule's first two retries, at one and five minutes; it does not cover the later ones, and no window width can cover them without the page-budget problem above.
+
+This is the same gap as the orphan direction and wants the same answer. The two populations differ in a way that is exactly usable: a charge whose delivery is being retried has a `WebhookEvent` row, and a charge whose webhook never arrived — the case that must be caught within the hour — has none. So the discriminator is the retry worker's own state rather than a wider window, and reading it costs nothing in timeliness.
+
+It is not built yet. `WebhookEvent` is keyed on the Stripe event id and holds the payment intent inside its JSON payload, so finding one by intent needs either an expression index or a column, which is its own piece of work. **Until it exists, an orphan charge reported by this job may be a payment whose order is still on its way, so the job must not be wired to a pager.**
+
 ### What a currency divergence becomes
 
 A discrepancy holds one currency, and that one is ours. A charge and its order denominated differently are therefore reported as an `amount_mismatch` whose row shows two numbers that look comparable and are not, and whose refunds are not compared at all. `verifyPayment` refuses a currency divergence before an order exists, so this is a should-never-happen that is still worth alerting on rather than a case worth a column.
