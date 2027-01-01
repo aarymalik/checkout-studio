@@ -29,6 +29,7 @@ const EVENT: StripeEvent = {
   type: "account.updated",
   account: "acct_merchant",
   payload: { id: "evt_1" },
+  createdAt: new Date("2026-06-15T12:00:00.000Z"),
 }
 
 beforeEach(() => {

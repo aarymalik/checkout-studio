@@ -3,7 +3,7 @@ import { after } from "next/server"
 import { dispatch, paymentIntentIn, readEvent, verifySignature } from "@checkout-studio/api"
 import type { StripeEvent } from "@checkout-studio/api"
 import { stripeConnectionRepository, webhookEventRepository } from "@checkout-studio/database"
-import { logger } from "@checkout-studio/observability"
+import { logger, metrics } from "@checkout-studio/observability"
 
 import { getEnv } from "../../../../env"
 import { handlersFor } from "./handlers"
@@ -63,6 +63,27 @@ const SIGNATURE_REFUSALS = {
   mismatch: "This delivery was not signed by Stripe.",
 } as const
 
+/**
+ * Counts a delivery we did not process, and why.
+ *
+ * `webhook_rejected_total` in docs/observability.md § Checkout & Payments.
+ * Every reason is a branch in this file, which is what keeps the label
+ * bounded — nothing outside can invent a value.
+ *
+ * "Rejected" is read widely here: an unrecognised account is acknowledged
+ * with a 200 rather than refused, and it is still counted. An endpoint
+ * quietly ignoring every delivery it receives must not look identical to one
+ * processing them, and this counter is the only place that difference shows.
+ *
+ * The signature's three reasons are prefixed. `malformed` means two different
+ * things a step apart — a header we could not read, and a body that is not an
+ * event — and one label value standing for both would make the security
+ * alert on signature failures count scanners sending junk JSON.
+ */
+function rejected(reason: string): void {
+  metrics.increment("webhook_rejected_total", { reason })
+}
+
 export async function POST(request: Request): Promise<Response> {
   /*
    * Text, and before anything else touches it. The digest covers the exact
@@ -93,6 +114,8 @@ export async function POST(request: Request): Promise<Response> {
       source: SOURCE,
     })
 
+    rejected(`signature_${signature.reason}`)
+
     return Response.json({ error: SIGNATURE_REFUSALS[signature.reason] }, { status: 400 })
   }
 
@@ -100,6 +123,8 @@ export async function POST(request: Request): Promise<Response> {
 
   if (!read.ok) {
     logger.error("webhook.unreadable", { reason: read.reason, source: SOURCE })
+
+    rejected(read.reason)
 
     return Response.json({ error: "This delivery is not an event we can read." }, { status: 400 })
   }
@@ -119,7 +144,37 @@ export async function POST(request: Request): Promise<Response> {
   if (projects.length === 0) {
     logger.warn("webhook.account_unknown", { ...detail, account: event.account })
 
+    rejected("account_unknown")
+
     return Response.json({ ignored: "account" })
+  }
+
+  /*
+   * Counted here rather than on arrival, so the two counters partition the
+   * deliveries instead of overlapping: everything above this line was
+   * rejected, everything below it was taken. A duplicate counts, because
+   * Stripe did deliver it and this measures what the endpoint receives.
+   */
+  metrics.increment("webhook_received_total", { event_type: event.type })
+
+  /*
+   * The highest-value metric in the system, per docs/observability.md: "the
+   * delay between Stripe's event timestamp and our processing — it rises
+   * before anything else visibly breaks". The alert on it is a p95 above
+   * sixty seconds, which is why it is a histogram and not a gauge.
+   *
+   * Measured from the `now` taken at the top of the handler rather than a
+   * fresh reading, because that is the moment the delivery arrived; anything
+   * later folds our own verification time into Stripe's.
+   *
+   * Skipped when Stripe sent no usable stamp. A missing one treated as zero
+   * would drag a p95 down, which is to say it would hide the very backlog
+   * this exists to see coming.
+   */
+  if (event.createdAt !== null) {
+    metrics.histogram("webhook_lag_ms", now.getTime() - event.createdAt.getTime(), {
+      event_type: event.type,
+    })
   }
 
   const fresh = await webhookEventRepository.record({

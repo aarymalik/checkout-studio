@@ -86,6 +86,7 @@ function event(overrides: Partial<StripeEvent> = {}): StripeEvent {
     type: "charge.dispute.created",
     account: "acct_merchant",
     payload: { id: "evt_1", data: { object: { id: "dp_1", status: "warning_closed" } } },
+    createdAt: new Date("2026-06-15T12:00:00.000Z"),
     ...overrides,
   }
 }

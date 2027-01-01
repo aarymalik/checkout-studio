@@ -52,6 +52,7 @@ function event(overrides: Partial<StripeEvent> = {}): StripeEvent {
     type: "account.updated",
     account: "acct_merchant",
     payload: { id: "evt_1", data: { object: CURRENT } },
+    createdAt: new Date("2026-06-15T12:00:00.000Z"),
     ...overrides,
   }
 }

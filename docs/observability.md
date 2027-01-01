@@ -446,6 +446,20 @@ webhook_lag_ms                  histogram   event_type
 
 `webhook_lag_ms` — the delay between Stripe's event timestamp and our processing — is one of the highest-value metrics in the system. It rises before anything else visibly breaks.
 
+**As built — the webhook three.** `webhook_received_total{event_type}`, `webhook_rejected_total{reason}` and `webhook_lag_ms{event_type}` are emitted from the delivery endpoint, which is where every one of those decisions is already made.
+
+The two counters partition the deliveries rather than overlapping: everything refused or ignored is counted as rejected, everything taken as received. A duplicate counts as received, because Stripe did deliver it and that is what the counter measures. An unrecognised account is acknowledged with a 200 and still counted as rejected — an endpoint quietly ignoring every delivery it receives must not look identical to one processing them, and this counter is the only place that difference shows.
+
+The signature's three reasons are prefixed: `signature_malformed`, `signature_mismatch`, `signature_stale`. `malformed` otherwise means two different things a step apart — a header that could not be read, and a body that is not an event — and one value standing for both would make the P1 security alert on signature failures count scanners posting junk JSON.
+
+`webhook_lag_ms` is measured from the moment the delivery arrived, not from the moment the sample is written. Anything later folds our own verification and database work into a figure meant to describe Stripe's delay, and since the alert is a p95, our own latency would sit inside the number that is supposed to say whether Stripe is behind.
+
+A delivery Stripe sent no usable timestamp with records no sample at all. Treating a missing stamp as zero lag would drag the p95 down, which is to say it would hide the backlog the metric exists to see coming. The timestamp is therefore read _outside_ the envelope validation: validating it would put a measurement on the critical path, where a junk value would fail the whole body and refuse a payment notification.
+
+The retry path reads the stamp back out of the payload it stored, so `createdAt` means "Stripe did not say" in both places rather than "we did not keep it".
+
+**Not built yet: the transport**, as for the editor's metrics. `metricsSink` collects in memory and nothing drains it; the exporter is Phase 21's. These samples are therefore assertable in tests and invisible in production until it exists — which is also why the alert rules below are configuration for a metrics store rather than code in this repository.
+
 ### Publishing
 
 ```
