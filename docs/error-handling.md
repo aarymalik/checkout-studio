@@ -824,6 +824,8 @@ Stripe decline codes map to user copy that helps rather than confuses.
 
 The raw decline code is logged. It is never shown.
 
+This table is also what `classifyFailure` reads, so the two uses cannot drift. `processing_error` is the one row that is not a decline: it is mapped to customer copy here and counted as an error in [observability.md](./observability.md) § Checkout & Payments, because "something went wrong" is not an issuer refusing and the P1 alert on payment failures depends on the difference.
+
 ## Order Creation Failure
 
 The worst case in the system: the customer was charged, but our order write failed.

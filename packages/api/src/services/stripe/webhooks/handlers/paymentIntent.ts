@@ -1,11 +1,12 @@
 import { checkoutSessionRepository, orderRepository } from "@checkout-studio/database"
 import type { AttemptStatus } from "@checkout-studio/database"
-import { logger } from "@checkout-studio/observability"
+import { logger, metrics } from "@checkout-studio/observability"
 import { Errors } from "@checkout-studio/utils"
 
 import { retrieveIntent } from "../../intents/retrieve"
 import { verifyPayment } from "../../orders/verify"
 import type { StripeEvent } from "../event"
+import { classifyFailure } from "./paymentFailure"
 import { objectIdIn } from "./payload"
 
 /**
@@ -183,8 +184,29 @@ async function moveSession(event: StripeEvent, status: AttemptStatus): Promise<v
  * "Record attempt, no order" — and the attempt itself is already recorded,
  * permanently, as the `WebhookEvent` row this was dispatched from. There is
  * no second place to put it and no order to make.
+ *
+ * ## Counted before the session is moved
+ *
+ * `moveSession` returns early for a payment that is not ours and for a
+ * session already decided, and neither of those makes the failure un-happen.
+ * A counter that ran after those returns would go quiet precisely when
+ * something was wrong with the sessions, which is when the P1 rule on
+ * non-decline failures most needs to fire.
+ *
+ * The raw code is a metric label and a log field, and never reaches the
+ * customer: docs/error-handling.md § Decline Mapping, "the raw decline code
+ * is logged, it is never shown".
  */
 export function handlePaymentFailed(event: StripeEvent): Promise<void> {
+  const failure = classifyFailure(event.payload)
+
+  metrics.increment("payment_failed_total", {
+    decline_code: failure.code,
+    outcome: failure.outcome,
+  })
+
+  logger.info("webhook.payment.failed", { type: event.type, ...failure })
+
   return moveSession(event, "open")
 }
 

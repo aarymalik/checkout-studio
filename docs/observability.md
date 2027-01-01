@@ -460,6 +460,27 @@ The retry path reads the stamp back out of the payload it stored, so `createdAt`
 
 **Not built yet: the transport**, as for the editor's metrics. `metricsSink` collects in memory and nothing drains it; the exporter is Phase 21's. These samples are therefore assertable in tests and invisible in production until it exists — which is also why the alert rules below are configuration for a metrics store rather than code in this repository.
 
+**As built — a failed payment, and a label this table does not list.**
+
+`payment_failed_total` is specified above with one label, `decline_code`. It is emitted with two: `decline_code` and `outcome`. The reason is that the two alert rules on failed payments pull in opposite directions, and one label cannot serve both.
+
+```
+Payment processing failures   non-decline failures (errors, not issuer
+                              declines) > 2% over 10 min            P1
+Decline rate anomaly          issuer declines > 2x the 7-day
+                              baseline over 30 min                 P2
+```
+
+A card the bank refused is ordinary business and belongs in a baseline. A Stripe error, or ours, means payments are broken and pages on-call at whatever hour it is. With `decline_code` alone, a dashboard query would have to carry the list of which values mean which — and every code Stripe invents afterwards would land silently on the wrong side of a P1 alert. That judgement is Stripe knowledge, so it lives with the rest of it, in `classifyFailure`.
+
+`outcome` takes three values. `declined` is the issuer or the card saying no, and is what the P2 baseline watches. `errored` is something breaking, and is what the P1 rule counts. `unverified` is a bank challenge the customer did not finish — neither a refusal nor a fault, and deliberately neither of the other two: counting it as an error would page on-call for people who closed the tab on a verification screen, and counting it as a decline would put it in a baseline where no issuer refused anything.
+
+`processing_error` is in [error-handling.md](./error-handling.md) § Decline Mapping alongside the genuine declines and is classified as an error here. "Something went wrong processing your card" is not a refusal, and filing it as one would hide precisely the failure the P1 rule exists to catch.
+
+A failure Stripe did not describe is `errored` with the code `unknown`, which is the conservative direction: a failure nobody can classify is one somebody should look at, and the alternative is how a broken integration disappears into a baseline.
+
+The counter is incremented before the session is moved. `moveSession` returns early for a payment that is not ours and for a session already decided, and throws on an event naming no intent — and none of those makes the failure un-happen. A counter after them would go quiet exactly when something was wrong with the sessions, which is when the P1 rule most needs to fire.
+
 ### Publishing
 
 ```

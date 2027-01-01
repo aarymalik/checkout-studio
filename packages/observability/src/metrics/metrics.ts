@@ -46,6 +46,15 @@ export interface MetricLabels {
    * every value is a branch somebody wrote.
    */
   reason?: string
+  /**
+   * Why a payment did not go through, as Stripe named it.
+   *
+   * Bounded by Stripe's own catalogue of decline and error codes, plus
+   * `unknown` for a failure it did not describe. Nobody outside can add a
+   * value: only a signed delivery reaches this. docs/observability.md
+   * § Checkout & Payments.
+   */
+  decline_code?: string
 }
 
 export interface MetricSample {
