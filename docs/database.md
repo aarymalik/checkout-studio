@@ -678,6 +678,7 @@ Fields:
 - receivedAt
 - processedAt
 - nextAttemptAt
+- stripePaymentIntentId
 
 Provides permanent deduplication and a durable retry queue.
 
@@ -690,6 +691,12 @@ The delay is measured from the failure rather than from the delivery, so a retry
 `abandoned` is a status of its own rather than a failed row with no next attempt. Whoever is reading this table at three in the morning should not have to infer "we have stopped trying" from a null, and a count of them is the alert worth having.
 
 `attempts` counts attempts including the one that succeeded, so a delivery processed first time leaves a 1. Nothing increments on a crash: a process that dies mid-handler leaves the row `received` with its attempts unchanged, which reads as "never processed". What makes a second attempt safe is idempotent order creation, not a counter written before the work.
+
+`stripePaymentIntentId` is the payment a `payment_intent.*` delivery is about, and null for every other type. It exists so [stripe-integration.md](./stripe-integration.md) § Reconciliation can tell a payment we have lost from one whose order is still on its way — the same observation from the listings, distinguished only by whether a delivery is still coming. The intent was otherwise only inside `payload`, where finding it would mean a JSON path scan of a table that grows forever, or an expression index tied to one payload shape.
+
+The route fills it in rather than the repository deriving it: which field holds the intent depends on the event type, and that is Stripe's shape, understood in `packages/api` and two layers above this. A charge or dispute delivery names its intent at `data.object.payment_intent` and is left null, because only `payment_intent.succeeded` writes an order and so no other type can answer the question being asked.
+
+Its index is partial, on `(stripePaymentIntentId, status)` where the column is not null, and lives only in the migration — the schema language cannot express `WHERE`, the same reason `Page_projectId_slug_live_key` is declared there and not in `schema.prisma`. Most of the table has no intent, and indexing those rows would pay for the majority of it to support a lookup that can never match them.
 
 Claiming a due delivery is a single statement: the due rows are selected `FOR UPDATE SKIP LOCKED` and the same statement pushes `nextAttemptAt` five minutes out. The lock is what stops two runs taking the same row; the push is what stops the second run even looking at it while the first is still working, since a row five minutes out is not due. Claiming writes nothing else — not the status, not `attempts` — so `markFailed` stays the single place the schedule advances, and a claimed row is indistinguishable from an unclaimed one except by its due date. That is deliberate: a worker that dies leaves nothing to sweep, because the lease simply expires.
 

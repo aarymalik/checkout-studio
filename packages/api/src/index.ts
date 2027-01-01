@@ -21,6 +21,7 @@ export { retrieveIntent } from "./services/stripe/intents/retrieve"
 export { listCharges } from "./services/stripe/charges/list"
 export type { ChargeListing, ChargeWindow, ListedCharge } from "./services/stripe/charges/list"
 
+export { paymentIntentIn } from "./services/stripe/webhooks/handlers/paymentIntentIn"
 export { compare } from "./services/stripe/reconciliation/compare"
 export type { Comparison, UnmatchedCharge } from "./services/stripe/reconciliation/compare"
 export { attributeCharges } from "./services/stripe/reconciliation/attribute"
