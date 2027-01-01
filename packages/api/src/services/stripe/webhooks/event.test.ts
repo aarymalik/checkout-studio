@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { readEvent } from "./event"
+import { createdAtIn, readEvent } from "./event"
 
 /**
  * What the pipeline reads out of a body the signature has vouched for.
@@ -74,6 +74,7 @@ describe("readEvent", () => {
           type: "payment_intent.succeeded",
           account: null,
           payload: without("account"),
+          createdAt: new Date(1_750_000_000_000),
         },
       })
     })
@@ -185,5 +186,77 @@ describe("readEvent", () => {
 
       expect(outcome.ok && outcome.event.payload).toEqual(changed)
     })
+  })
+})
+
+/**
+ * When Stripe made the event.
+ *
+ * The start of `webhook_lag_ms`, which docs/observability.md calls the
+ * highest-value metric in the system because it rises before anything else
+ * visibly breaks. Two things have to hold: the stamp comes through as a real
+ * moment, and a body without a usable one is still processed — a payment
+ * notification is not worth refusing over a measurement.
+ */
+describe("the moment an event was made", () => {
+  it("comes through as the instant Stripe stamped, from seconds", () => {
+    const outcome = read(DELIVERY)
+
+    expect(outcome.ok && outcome.event.createdAt).toStrictEqual(new Date(1_750_000_000_000))
+  })
+
+  it("is null when Stripe sent no stamp, and the event is still read", () => {
+    const outcome = read(without("created"))
+
+    expect(outcome.ok).toBe(true)
+    expect(outcome.ok && outcome.event.createdAt).toBeNull()
+  })
+
+  /*
+   * Null rather than a fallback to now. A missing stamp read as zero lag is
+   * the one answer that would make a backlog invisible, which is the entire
+   * thing the metric exists to see coming.
+   */
+  it("is null rather than now when the stamp is unusable", () => {
+    for (const created of [0, -1, 1.5, "1750000000", null]) {
+      const outcome = read({ ...DELIVERY, created })
+
+      expect(outcome.ok).toBe(true)
+      expect(outcome.ok && outcome.event.createdAt).toBeNull()
+    }
+  })
+})
+
+/**
+ * The same question asked of a payload we stored earlier.
+ *
+ * The retry path rebuilds an event from the bytes it kept, and `createdAt` has
+ * to mean the same thing there as on a fresh delivery. Writing null because
+ * the column does not exist would turn "Stripe did not say" into "we did not
+ * keep it", which a reader cannot tell apart afterwards.
+ */
+describe("the moment a stored event was made", () => {
+  it("reads the stamp back out of a stored payload", () => {
+    expect(createdAtIn(DELIVERY)).toStrictEqual(new Date(1_750_000_000_000))
+  })
+
+  it("is null when the stored payload never had one", () => {
+    expect(createdAtIn(without("created"))).toBeNull()
+  })
+
+  /*
+   * These bytes were accepted once already. Refusing them now would strand a
+   * delivery over a timestamp nothing depends on.
+   */
+  it("is null rather than a throw for a payload that is not an event at all", () => {
+    expect(createdAtIn({})).toBeNull()
+    expect(createdAtIn({ created: "soon" })).toBeNull()
+    expect(createdAtIn({ created: Number.NaN })).toBeNull()
+  })
+
+  it("agrees with what readEvent decided, for the same body", () => {
+    const outcome = read(DELIVERY)
+
+    expect(createdAtIn(DELIVERY)).toStrictEqual(outcome.ok ? outcome.event.createdAt : undefined)
   })
 })

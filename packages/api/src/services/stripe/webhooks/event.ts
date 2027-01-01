@@ -70,6 +70,14 @@ const envelope = z.looseObject({
    * insisting on one of them is a refusal waiting to happen.
    */
   account: identifier.nullish(),
+  /*
+   * `created` is deliberately not declared here, though the envelope is loose
+   * and so carries it through. Validating it would put the timestamp on the
+   * critical path: a body whose `created` was junk would fail the whole parse
+   * and be refused as malformed, which is a payment notification rejected over
+   * a measurement. `createdAtIn` reads it afterwards, where a bad value costs
+   * one uncounted sample and nothing else.
+   */
   /** Every Stripe event carries its resource. One that does not is not usable. */
   data: z.looseObject({ object: z.looseObject({}) }),
 })
@@ -83,6 +91,15 @@ export interface StripeEvent {
   account: string | null
   /** The body as it arrived, parsed and whole, for the durable record. */
   payload: Record<string, unknown>
+  /**
+   * When Stripe made it, or null when it did not say.
+   *
+   * The start of `webhook_lag_ms`. Null rather than a fallback to now,
+   * because a missing stamp read as zero lag is the one answer that would
+   * make a backlog invisible — which is the entire thing that metric exists
+   * to see coming.
+   */
+  createdAt: Date | null
 }
 
 export type EventRefusal =
@@ -104,6 +121,31 @@ export type EventOutcome = { ok: true; event: StripeEvent } | { ok: false; reaso
  * Never call this before `verifySignature`. Parsing first is how a route
  * ends up verifying a re-serialized body, which can never match.
  */
+/**
+ * When Stripe made the event a payload describes, or null.
+ *
+ * The one reader, used by `readEvent` on a fresh delivery and by the retry
+ * path on a payload it stored earlier. `createdAt` has to mean the same thing
+ * in both: writing null in the retry because no column holds it would turn
+ * "Stripe did not say" into "we did not keep it", and nothing downstream could
+ * tell those apart.
+ *
+ * Outside the envelope, and that is the point. A timestamp validated as part
+ * of the parse would be on the critical path — a junk `created` would fail the
+ * whole body and refuse a payment notification over a measurement. Here a bad
+ * value costs one uncounted sample.
+ */
+export function createdAtIn(payload: Record<string, unknown>): Date | null {
+  const created = payload["created"]
+
+  // The `typeof` is what narrows `unknown` for TypeScript; `Number.isInteger`
+  // is not a type guard. At runtime it is redundant, since that call is false
+  // for everything that is not a number.
+  if (typeof created !== "number" || !Number.isInteger(created) || created <= 0) return null
+
+  return new Date(created * 1_000)
+}
+
 export function readEvent(payload: string): EventOutcome {
   let parsed: unknown
 
@@ -123,6 +165,7 @@ export function readEvent(payload: string): EventOutcome {
       type: result.data.type,
       account: result.data.account ?? null,
       payload: result.data,
+      createdAt: createdAtIn(result.data),
     },
   }
 }

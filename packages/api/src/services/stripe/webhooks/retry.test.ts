@@ -33,7 +33,8 @@ function claimed(overrides: Partial<ClaimedWebhook> = {}): ClaimedWebhook {
     stripeEventId: "evt_1",
     stripeAccountId: "acct_merchant",
     type: "account.updated",
-    payload: { id: "evt_1", data: { object: { id: "acct_merchant" } } },
+    // `created` as Stripe sent it, because a stored payload has one.
+    payload: { id: "evt_1", created: 1_750_000_000, data: { object: { id: "acct_merchant" } } },
     attempts: 2,
     ...overrides,
   }
@@ -67,9 +68,11 @@ describe("draining the backlog", () => {
 
   it("gives the handler the event the row was recorded as", async () => {
     /*
-     * The four fields a `StripeEvent` has are the four that were stored, so
-     * a retry hands the handler what the first attempt was handed. Nothing
-     * is re-parsed: the envelope was validated on the way in.
+     * A retry hands the handler what the first attempt was handed. The
+     * envelope is not re-validated — it was validated on the way in — but the
+     * timestamp is read back out of the stored payload, so `createdAt` means
+     * the same thing here as on a fresh delivery rather than meaning "we did
+     * not keep it".
      */
     claimDue.mockResolvedValue([claimed()])
 
@@ -85,8 +88,29 @@ describe("draining the backlog", () => {
       id: "evt_1",
       type: "account.updated",
       account: "acct_merchant",
-      payload: { id: "evt_1", data: { object: { id: "acct_merchant" } } },
+      payload: { id: "evt_1", created: 1_750_000_000, data: { object: { id: "acct_merchant" } } },
+      createdAt: new Date(1_750_000_000_000),
     })
+  })
+
+  /*
+   * A stored payload from before the field existed, or one Stripe sent without
+   * a stamp. Null is the honest answer and must not stop the retry: the
+   * delivery is a payment notification and the timestamp is a measurement.
+   */
+  it("retries a stored delivery that has no timestamp in it", async () => {
+    claimDue.mockResolvedValue([claimed({ payload: { id: "evt_1" } })])
+
+    const handler = succeeds()
+
+    const summary = await retryFailedWebhooks({
+      source: "connect",
+      handlers: { "account.updated": handler },
+      now: NOW,
+    })
+
+    expect(summary.processed).toBe(1)
+    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ createdAt: null }))
   })
 
   it("keeps an event about the platform itself accountless", async () => {

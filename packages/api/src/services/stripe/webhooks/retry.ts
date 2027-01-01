@@ -4,6 +4,7 @@ import { logger } from "@checkout-studio/observability"
 
 import { dispatch } from "./dispatch"
 import type { WebhookHandlers } from "./dispatch"
+import { createdAtIn } from "./event"
 import type { StripeEvent } from "./event"
 
 /**
@@ -91,6 +92,7 @@ export async function retryFailedWebhooks(run: RetryRun): Promise<RetrySummary> 
       type: delivery.type,
       account: delivery.stripeAccountId,
       payload: delivery.payload,
+      createdAt: createdAtIn(delivery.payload),
     }
 
     const outcome = await dispatch(event, run.handlers, run.now)

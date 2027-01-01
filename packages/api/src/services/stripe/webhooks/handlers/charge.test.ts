@@ -60,6 +60,7 @@ function event(overrides: Partial<StripeEvent> = {}): StripeEvent {
     type: "charge.refunded",
     account: "acct_merchant",
     payload: { id: "evt_1", data: { object: { id: "ch_1", amount_refunded: 1 } } },
+    createdAt: new Date("2026-06-15T12:00:00.000Z"),
     ...overrides,
   }
 }

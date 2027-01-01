@@ -32,7 +32,12 @@ async function failedDelivery(overrides: Partial<Queued> = {}): Promise<void> {
       source: "connect",
       stripeAccountId: "acct_merchant",
       type: overrides.type ?? "account.updated",
-      payload: { id, object: "event", data: { object: { id: "acct_merchant" } } },
+      payload: {
+        id,
+        object: "event",
+        created: 1_750_000_000,
+        data: { object: { id: "acct_merchant" } },
+      },
       status: overrides.status ?? "failed",
       attempts: overrides.attempts ?? 1,
       lastError: "stripe was unreachable",
@@ -71,7 +76,15 @@ describe("retrying a failed delivery", () => {
       id: "evt_1",
       type: "account.updated",
       account: "acct_merchant",
-      payload: { id: "evt_1", object: "event", data: { object: { id: "acct_merchant" } } },
+      payload: {
+        id: "evt_1",
+        object: "event",
+        created: 1_750_000_000,
+        data: { object: { id: "acct_merchant" } },
+      },
+      // Read back out of the stored payload, so it means the same thing here
+      // as on a fresh delivery rather than meaning "we did not keep it".
+      createdAt: new Date(1_750_000_000_000),
     })
 
     // Indistinguishable from a delivery that worked first time, except for

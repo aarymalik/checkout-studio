@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto"
 
 import type * as ApiModule from "@checkout-studio/api"
 import type { StripeEvent, WebhookHandlers } from "@checkout-studio/api"
+import type { MetricLabels } from "@checkout-studio/observability"
 import type * as ObservabilityModule from "@checkout-studio/observability"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -91,11 +92,32 @@ vi.mock("../../../../env", () => ({
 
 const { POST } = await import("./route")
 
+const { metricsSink } = await import("@checkout-studio/observability")
+
+/**
+ * The real metrics client, not a mock.
+ *
+ * The observability mock above spreads the actual module, so `metrics` is the
+ * genuine one writing to the genuine in-memory sink. That is deliberate: the
+ * label set is enforced by the client's own types, and a mocked client would
+ * leave these tests passing against labels the real one would reject.
+ */
+function samplesNamed(name: string): { value: number; labels: MetricLabels }[] {
+  return metricsSink
+    .samples()
+    .filter((sample) => sample.name === name)
+    .map((sample) => ({ value: sample.value, labels: sample.labels }))
+}
+
+/** Three seconds before NOW, computed rather than guessed. */
+const EVENT_CREATED = 1_781_524_797
+
 const EVENT = {
   id: "evt_1",
   object: "event",
   type: "payment_intent.succeeded",
   account: "acct_merchant",
+  created: EVENT_CREATED,
   data: { object: { id: "pi_1", amount: 10_000 } },
 }
 
@@ -125,6 +147,7 @@ beforeEach(() => {
   record.mockResolvedValue(true)
   dispatch.mockResolvedValue("processed")
   deferred.length = 0
+  metricsSink.clear()
 })
 
 afterEach(() => {
@@ -260,7 +283,11 @@ describe("processing, once the response has gone", () => {
     await runDeferred()
 
     const [, handlers] = dispatch.mock.calls[0] as [StripeEvent, WebhookHandlers]
-    await handlers["account.updated"]?.({ ...EVENT, payload: {} })
+    await handlers["account.updated"]?.({
+      ...EVENT,
+      payload: {},
+      createdAt: new Date(EVENT_CREATED * 1_000),
+    })
 
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
 
@@ -321,6 +348,7 @@ describe("processing, once the response has gone", () => {
       ...EVENT,
       type: "charge.dispute.created",
       payload: { data: { object: { id: "dp_1" } } },
+      createdAt: new Date(EVENT_CREATED * 1_000),
     })
 
     const sent = fetchMock.mock.calls.find(([url]) => url === "https://api.resend.com/emails")
@@ -514,5 +542,168 @@ describe("an event that could not be written down", () => {
     record.mockRejectedValue(new Error("the database fell over"))
 
     await expect(POST(delivery(JSON.stringify(EVENT)))).rejects.toThrow("the database fell over")
+  })
+})
+
+/**
+ * What an alert is written against.
+ *
+ * docs/observability.md § Alerting puts two P1 rules on this endpoint —
+ * webhook lag p95 above a minute, and more than ten signature failures in five
+ * minutes — so these are the numbers those rules read. A metric that is not
+ * emitted makes its alert silent, which is indistinguishable from an alert
+ * that is not firing.
+ */
+describe("what the endpoint measures", () => {
+  it("counts a delivery it took, by event type", async () => {
+    await POST(delivery(JSON.stringify(EVENT)))
+
+    expect(samplesNamed("webhook_received_total")).toStrictEqual([
+      { value: 1, labels: { event_type: "payment_intent.succeeded" } },
+    ])
+  })
+
+  /*
+   * Stripe did deliver it, and this counter measures what the endpoint
+   * receives. The duplicate itself is visible in the log and in the response.
+   */
+  it("counts a duplicate delivery as received", async () => {
+    record.mockResolvedValue(false)
+
+    await POST(delivery(JSON.stringify(EVENT)))
+
+    expect(samplesNamed("webhook_received_total")).toHaveLength(1)
+  })
+
+  it("records the lag between Stripe's stamp and our handler", async () => {
+    await POST(delivery(JSON.stringify(EVENT)))
+
+    expect(samplesNamed("webhook_lag_ms")).toStrictEqual([
+      { value: 3_000, labels: { event_type: "payment_intent.succeeded" } },
+    ])
+  })
+
+  /*
+   * Measured from the moment the delivery arrived, not from the moment the
+   * metric is written. Anything later folds our own verification and database
+   * work into a figure that is meant to describe Stripe's delay, and the
+   * alert on it is a p95 — so our own latency would sit inside the number
+   * that is supposed to say whether Stripe is behind.
+   */
+  it("excludes our own work from the lag", async () => {
+    projectsForAccount.mockImplementation(async () => {
+      vi.advanceTimersByTime(5_000)
+
+      return Promise.resolve(["prj_1"])
+    })
+
+    await POST(delivery(JSON.stringify(EVENT)))
+
+    expect(samplesNamed("webhook_lag_ms")).toStrictEqual([
+      { value: 3_000, labels: { event_type: "payment_intent.succeeded" } },
+    ])
+  })
+
+  /*
+   * A missing stamp counted as zero would drag a p95 down, which is to say it
+   * would hide the backlog the metric exists to see coming. Stripe always
+   * sends one, so this is about a body that is not quite what we expect.
+   */
+  it("records no lag at all when Stripe sent no stamp", async () => {
+    const { created, ...unstamped } = EVENT
+
+    expect(created).toBe(EVENT_CREATED)
+
+    await POST(delivery(JSON.stringify(unstamped)))
+
+    expect(samplesNamed("webhook_lag_ms")).toStrictEqual([])
+    expect(samplesNamed("webhook_received_total")).toHaveLength(1)
+  })
+
+  /*
+   * The two counters partition the deliveries rather than overlapping: one
+   * counts what was taken, the other what was not. A delivery in both would
+   * make the totals mean nothing.
+   */
+  it("counts a forged delivery as rejected and not as received", async () => {
+    await POST(delivery(JSON.stringify(EVENT), { secret: "not-the-secret" }))
+
+    expect(samplesNamed("webhook_rejected_total")).toStrictEqual([
+      { value: 1, labels: { reason: "signature_mismatch" } },
+    ])
+    expect(samplesNamed("webhook_received_total")).toStrictEqual([])
+  })
+
+  /*
+   * A header we could not read and a body that is not an event are both
+   * "malformed" a step apart. One label value for both would make the
+   * security alert on signature failures count scanners sending junk JSON.
+   */
+  it("tells a malformed signature apart from a malformed body", async () => {
+    await POST(
+      new Request("https://checkout.example.test/api/webhooks/stripe", {
+        method: "POST",
+        headers: { "stripe-signature": "nonsense" },
+        body: JSON.stringify(EVENT),
+      }),
+    )
+
+    expect(samplesNamed("webhook_rejected_total")).toStrictEqual([
+      { value: 1, labels: { reason: "signature_malformed" } },
+    ])
+
+    metricsSink.clear()
+
+    await POST(delivery("{}"))
+
+    expect(samplesNamed("webhook_rejected_total")).toStrictEqual([
+      { value: 1, labels: { reason: "malformed" } },
+    ])
+  })
+
+  it("counts a delivery that is not JSON at all", async () => {
+    await POST(delivery("not json"))
+
+    expect(samplesNamed("webhook_rejected_total")).toStrictEqual([
+      { value: 1, labels: { reason: "unreadable" } },
+    ])
+  })
+
+  it("counts a stale delivery", async () => {
+    await POST(delivery(JSON.stringify(EVENT), { at: new Date(NOW.getTime() - 10 * 60 * 1_000) }))
+
+    expect(samplesNamed("webhook_rejected_total")).toStrictEqual([
+      { value: 1, labels: { reason: "signature_stale" } },
+    ])
+  })
+
+  /*
+   * Acknowledged with a 200 rather than refused, and still counted. An
+   * endpoint quietly ignoring every delivery it receives must not look
+   * identical to one processing them.
+   */
+  it("counts a delivery for an account nobody connected", async () => {
+    projectsForAccount.mockResolvedValue([])
+
+    await POST(delivery(JSON.stringify(EVENT)))
+
+    expect(samplesNamed("webhook_rejected_total")).toStrictEqual([
+      { value: 1, labels: { reason: "account_unknown" } },
+    ])
+    expect(samplesNamed("webhook_received_total")).toStrictEqual([])
+  })
+
+  /*
+   * Ids are forbidden as metric labels, and this is the endpoint with the
+   * most of them to hand: an event id, an account id, a payment intent id.
+   */
+  it("never labels a sample with an id", async () => {
+    await POST(delivery(JSON.stringify(EVENT)))
+
+    for (const sample of metricsSink.samples()) {
+      expect(JSON.stringify(sample.labels)).not.toContain("evt_1")
+      expect(JSON.stringify(sample.labels)).not.toContain("acct_merchant")
+      expect(JSON.stringify(sample.labels)).not.toContain("pi_1")
+    }
   })
 })

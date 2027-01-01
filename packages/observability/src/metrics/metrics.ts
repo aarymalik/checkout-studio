@@ -31,6 +31,21 @@ export interface MetricLabels {
   cache?: string
   operation?: string
   model?: string
+  /**
+   * A Stripe event type, such as `payment_intent.succeeded`.
+   *
+   * Bounded by what we subscribe to rather than by Stripe's whole catalogue:
+   * only a signed delivery reaches a metric, so nobody outside can invent a
+   * value here. docs/observability.md § Checkout & Payments.
+   */
+  event_type?: string
+  /**
+   * Why a delivery was not processed.
+   *
+   * Bounded by this codebase's own refusals, which is what makes it safe —
+   * every value is a branch somebody wrote.
+   */
+  reason?: string
 }
 
 export interface MetricSample {

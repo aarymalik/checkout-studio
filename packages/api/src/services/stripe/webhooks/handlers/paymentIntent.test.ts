@@ -101,6 +101,7 @@ function event(overrides: Partial<StripeEvent> = {}): StripeEvent {
     type: "payment_intent.succeeded",
     account: "acct_merchant",
     payload: { id: "evt_1", data: { object: { id: "pi_1", amount_received: 1 } } },
+    createdAt: new Date("2026-06-15T12:00:00.000Z"),
     ...overrides,
   }
 }
