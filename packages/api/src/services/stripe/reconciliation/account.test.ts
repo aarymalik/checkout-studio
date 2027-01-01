@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { FinishedRun, ReconcilableOrder } from "@checkout-studio/database"
+import type * as ObservabilityModule from "@checkout-studio/observability"
 
 /**
  * One connected account's turn.
@@ -22,15 +23,25 @@ const WINDOW = {
 const KEY = "sk_test_platform"
 const ACCOUNT = "acct_merchant"
 
-const { record, findForReconciliation } = vi.hoisted(() => ({
+const { record, findForReconciliation, findArrivingPayments, info, error } = vi.hoisted(() => ({
   record: vi.fn(),
   findForReconciliation: vi.fn(),
+  findArrivingPayments: vi.fn(),
+  info: vi.fn(),
+  error: vi.fn(),
 }))
 
 vi.mock("@checkout-studio/database", () => ({
   reconciliationRepository: { record },
   orderRepository: { findForReconciliation },
+  webhookEventRepository: { findArrivingPayments },
 }))
+
+vi.mock("@checkout-studio/observability", async (importOriginal) => {
+  const actual = await importOriginal<typeof ObservabilityModule>()
+
+  return { ...actual, logger: { ...actual.logger, info, error } }
+})
 
 const { reconcileAccount } = await import("./account")
 
@@ -116,11 +127,15 @@ function aRun(): Parameters<typeof reconcileAccount>[0] {
 beforeEach(() => {
   record.mockReset()
   findForReconciliation.mockReset()
+  findArrivingPayments.mockReset()
+  info.mockReset()
+  error.mockReset()
   fetchMock.mockReset()
   vi.stubGlobal("fetch", fetchMock)
 
   record.mockResolvedValue("run_1")
   findForReconciliation.mockResolvedValue({ orders: [order()], truncated: false })
+  findArrivingPayments.mockResolvedValue([])
   stripeAnswers([chargeRow()])
 })
 
@@ -136,6 +151,7 @@ describe("a window that reconciled", () => {
       runId: "run_1",
       chargesChecked: 1,
       ordersChecked: 1,
+      arriving: 0,
       discrepancies: 0,
       lastError: null,
     })
@@ -343,6 +359,206 @@ describe("what it finds", () => {
 })
 
 /**
+ * The three ways an unmatched charge can go.
+ *
+ * A delivery still arriving means the order is on its way: ours, pending, and
+ * not a discrepancy. No delivery at all leaves the question the attribution
+ * answers — ours and lost, or the merchant's own. Getting the first one wrong
+ * is what would page on-call about a payment that was recorded correctly four
+ * minutes later.
+ */
+describe("a charge whose order is still on its way", () => {
+  beforeEach(() => {
+    findForReconciliation.mockResolvedValue({ orders: [], truncated: false })
+    stripeAnswers([chargeRow({ payment_intent: "pi_pending" })], { pageId: "page_1" })
+  })
+
+  it("is not an orphan, and not any other finding either", async () => {
+    findArrivingPayments.mockResolvedValue(["pi_pending"])
+
+    const result = await reconcileAccount(aRun())
+
+    expect(recordedKinds()).toStrictEqual([])
+    expect(result.discrepancies).toBe(0)
+  })
+
+  it("is counted and reported, since a backlog is worth seeing", async () => {
+    findArrivingPayments.mockResolvedValue(["pi_pending"])
+
+    const result = await reconcileAccount(aRun())
+
+    expect(result.arriving).toBe(1)
+    expect(recorded().chargesChecked).toBe(1)
+    expect(recorded().lastError).toBeUndefined()
+  })
+
+  /*
+   * Asked before the attribution rather than after. On an account whose retry
+   * worker is behind, spending the two hundred calls on payments that are
+   * merely late would leave none for the charges actually in question.
+   */
+  it("costs no attribution call", async () => {
+    findArrivingPayments.mockResolvedValue(["pi_pending"])
+
+    await reconcileAccount(aRun())
+
+    const urls = fetchMock.mock.calls.map((call) => (call as [string])[0])
+
+    expect(urls.filter((url) => url.includes("payment_intents"))).toStrictEqual([])
+  })
+
+  it("is an orphan once no delivery is coming for it", async () => {
+    findArrivingPayments.mockResolvedValue([])
+
+    const result = await reconcileAccount(aRun())
+
+    expect(recordedKinds()).toStrictEqual(["orphan_charge"])
+    expect(result.arriving).toBe(0)
+  })
+
+  it("asks about the payments behind the unmatched charges", async () => {
+    findArrivingPayments.mockResolvedValue([])
+
+    await reconcileAccount(aRun())
+
+    expect(findArrivingPayments).toHaveBeenCalledWith(["pi_pending"], STARTED)
+  })
+
+  /*
+   * The clock is the run's own, not the window's end. The question is whether
+   * a delivery is coming now, which a window reconciled after the fact has
+   * nothing to say about.
+   */
+  it("asks against the moment the run began, not the window it covers", async () => {
+    findArrivingPayments.mockResolvedValue([])
+
+    await reconcileAccount(aRun())
+
+    const [, asked] = findArrivingPayments.mock.calls[0] as [string[], Date]
+
+    expect(asked).toBe(STARTED)
+  })
+
+  it("sorts a window holding one of each", async () => {
+    stripeAnswers(
+      [
+        chargeRow({ id: "ch_pending", payment_intent: "pi_pending" }),
+        chargeRow({ id: "ch_lost", payment_intent: "pi_lost" }),
+      ],
+      { pageId: "page_1" },
+    )
+    findArrivingPayments.mockResolvedValue(["pi_pending"])
+
+    const result = await reconcileAccount(aRun())
+
+    expect(recorded().discrepancies).toMatchObject([
+      { kind: "orphan_charge", stripeChargeId: "ch_lost" },
+    ])
+    expect(result.arriving).toBe(1)
+  })
+
+  it("asks nothing when every charge matched an order", async () => {
+    findForReconciliation.mockResolvedValue({
+      orders: [order({ stripePaymentIntentId: "pi_pending" })],
+      truncated: false,
+    })
+
+    await reconcileAccount(aRun())
+
+    expect(findArrivingPayments).toHaveBeenCalledWith([], STARTED)
+  })
+
+  /*
+   * A charge in the grace region is the previous run's to answer for, so it is
+   * not asked about here either — the same rule the attribution follows.
+   */
+  it("does not ask about a charge from the grace region", async () => {
+    stripeAnswers([
+      chargeRow({
+        created: Math.floor(new Date("2026-06-15T10:50:00.000Z").getTime() / 1_000),
+        payment_intent: "pi_earlier",
+      }),
+    ])
+    findArrivingPayments.mockResolvedValue([])
+
+    await reconcileAccount(aRun())
+
+    expect(findArrivingPayments).toHaveBeenCalledWith([], STARTED)
+  })
+})
+
+/**
+ * What an operator sees.
+ *
+ * The report holds the findings; the log is where a run's shape is visible
+ * while it happens. A backlog of payments still arriving appears nowhere else,
+ * which is the whole reason it is counted.
+ */
+describe("the line a run leaves behind", () => {
+  it("says how many payments are still on their way", async () => {
+    findForReconciliation.mockResolvedValue({ orders: [], truncated: false })
+    stripeAnswers([chargeRow({ payment_intent: "pi_pending" })])
+    findArrivingPayments.mockResolvedValue(["pi_pending"])
+
+    await reconcileAccount(aRun())
+
+    expect(info).toHaveBeenCalledWith(
+      "reconciliation.account",
+      expect.objectContaining({ arriving: 1, discrepancies: 0 }),
+    )
+  })
+
+  it("is written at info when the window reconciled", async () => {
+    await reconcileAccount(aRun())
+
+    expect(info).toHaveBeenCalledWith("reconciliation.account", expect.anything())
+    expect(error).not.toHaveBeenCalled()
+  })
+
+  /*
+   * An orphan charge means a customer paid and we have no record, which is the
+   * thing the whole architecture exists to prevent. It does not go out at the
+   * same level as a clean run.
+   */
+  it("is written at error when a charge was orphaned", async () => {
+    findForReconciliation.mockResolvedValue({ orders: [], truncated: false })
+    stripeAnswers([chargeRow({ payment_intent: "pi_lost" })], { pageId: "page_1" })
+    findArrivingPayments.mockResolvedValue([])
+
+    await reconcileAccount(aRun())
+
+    expect(error).toHaveBeenCalledWith(
+      "reconciliation.account",
+      expect.objectContaining({ orphans: 1 }),
+    )
+    expect(info).not.toHaveBeenCalled()
+  })
+
+  it("is written at error when the run could not be completed", async () => {
+    findForReconciliation.mockResolvedValue({ orders: [order()], truncated: true })
+
+    await reconcileAccount(aRun())
+
+    expect(error).toHaveBeenCalledWith("reconciliation.account", expect.anything())
+  })
+
+  /*
+   * A phantom order is a critical alert too, but it is not the one that means
+   * money arrived and vanished, and the level is keyed on orphans.
+   */
+  it("is written at info when the only finding is a phantom order", async () => {
+    stripeAnswers([])
+
+    await reconcileAccount(aRun())
+
+    expect(info).toHaveBeenCalledWith(
+      "reconciliation.account",
+      expect.objectContaining({ discrepancies: 1, orphans: 0 }),
+    )
+  })
+})
+
+/**
  * A listing that cannot be trusted is never compared.
  *
  * Every one of these records a run, because an account nobody could check
@@ -392,6 +608,8 @@ describe("a window that could not be reconciled", () => {
     expect(result.lastError).toContain("more orders in the window than one run will read")
     expect(recorded().lastError).toContain("more orders in the window than one run will read")
     expect(recorded().discrepancies).toStrictEqual([])
+    // Nothing was compared, so nothing is known to be on its way either.
+    expect(result.arriving).toBe(0)
   })
 
   /*
