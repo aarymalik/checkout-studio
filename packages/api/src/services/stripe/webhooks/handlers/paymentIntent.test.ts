@@ -1,3 +1,4 @@
+import type { MetricLabels } from "@checkout-studio/observability"
 import type * as ObservabilityModule from "@checkout-studio/observability"
 import { AppError } from "@checkout-studio/utils"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -75,6 +76,19 @@ vi.mock("@checkout-studio/observability", async (importOriginal) => {
   return { ...actual, logger: { ...actual.logger, info } }
 })
 
+const { metricsSink } = await import("@checkout-studio/observability")
+
+/**
+ * The real metrics client, not a mock: the observability mock above spreads
+ * the actual module, so the label set is enforced by the client's own types.
+ */
+function samplesNamed(name: string): { value: number; labels: MetricLabels }[] {
+  return metricsSink
+    .samples()
+    .filter((sample) => sample.name === name)
+    .map((sample) => ({ value: sample.value, labels: sample.labels }))
+}
+
 const {
   handlePaymentCanceled,
   handlePaymentFailed,
@@ -117,6 +131,7 @@ beforeEach(() => {
   findByIntent.mockResolvedValue(SESSION)
   recordAttempt.mockResolvedValue("recorded")
   record.mockResolvedValue({ id: "ord_1", created: true })
+  metricsSink.clear()
 })
 
 afterEach(() => {
@@ -394,5 +409,119 @@ describe("a payment that did not become an order", () => {
     await handlePaymentCanceled({ ...attempt("payment_intent.canceled"), account: null })
 
     expect(recordAttempt).toHaveBeenCalledWith("pi_1", "abandoned")
+  })
+})
+
+/**
+ * What the alert rules on failed payments read.
+ *
+ * The classifier is tested where it lives. What is left here is that the
+ * handler actually emits, with the label the alerts are keyed on, and that it
+ * does so on the paths where `moveSession` returns early — a counter that went
+ * quiet when something was wrong with the sessions would go quiet exactly when
+ * the P1 rule most needs to fire.
+ */
+describe("what a failed payment is counted as", () => {
+  function failedWith(error: Record<string, unknown>) {
+    return {
+      ...event(),
+      type: "payment_intent.payment_failed",
+      payload: { id: "evt_1", data: { object: { id: "pi_1", last_payment_error: error } } },
+    }
+  }
+
+  it("counts an issuer decline as a decline, by the issuer's own code", async () => {
+    await handlePaymentFailed(
+      failedWith({ code: "card_declined", decline_code: "insufficient_funds" }),
+    )
+
+    expect(samplesNamed("payment_failed_total")).toStrictEqual([
+      { value: 1, labels: { decline_code: "insufficient_funds", outcome: "declined" } },
+    ])
+  })
+
+  it("counts a processing error as an error", async () => {
+    await handlePaymentFailed(failedWith({ code: "processing_error" }))
+
+    expect(samplesNamed("payment_failed_total")).toStrictEqual([
+      { value: 1, labels: { decline_code: "processing_error", outcome: "errored" } },
+    ])
+  })
+
+  it("counts an unfinished bank challenge as neither", async () => {
+    await handlePaymentFailed(failedWith({ code: "authentication_required" }))
+
+    expect(samplesNamed("payment_failed_total")[0]?.labels.outcome).toBe("unverified")
+  })
+
+  /*
+   * `moveSession` returns early here, and the failure still happened. A
+   * counter placed after that return would stop counting at the moment the
+   * sessions stopped matching the payments.
+   */
+  it("counts a failure on a payment that is not ours", async () => {
+    recordAttempt.mockResolvedValue("unknown")
+
+    await handlePaymentFailed(failedWith({ code: "processing_error" }))
+
+    expect(samplesNamed("payment_failed_total")).toHaveLength(1)
+  })
+
+  it("counts a failure on a session that was already decided", async () => {
+    recordAttempt.mockResolvedValue("decided")
+
+    await handlePaymentFailed(failedWith({ code: "processing_error" }))
+
+    expect(samplesNamed("payment_failed_total")).toHaveLength(1)
+  })
+
+  it("counts a failure Stripe did not describe", async () => {
+    await handlePaymentFailed({
+      ...event(),
+      type: "payment_intent.payment_failed",
+      payload: { id: "evt_1", data: { object: { id: "pi_1" } } },
+    })
+
+    expect(samplesNamed("payment_failed_total")).toStrictEqual([
+      { value: 1, labels: { decline_code: "unknown", outcome: "errored" } },
+    ])
+  })
+
+  /*
+   * docs/error-handling.md § Decline Mapping: "the raw decline code is logged,
+   * it is never shown". A label and a log field are both places it may be.
+   */
+  it("never labels a sample with a payment id", async () => {
+    await handlePaymentFailed(failedWith({ code: "card_declined" }))
+
+    for (const sample of metricsSink.samples()) {
+      expect(JSON.stringify(sample.labels)).not.toContain("pi_1")
+      expect(JSON.stringify(sample.labels)).not.toContain("evt_1")
+    }
+  })
+
+  /*
+   * `moveSession` throws on an event naming no intent, and the failure still
+   * happened. Counting after it would lose exactly the deliveries that are
+   * malformed, which is a population worth seeing rather than one to drop.
+   */
+  it("counts a failure whose event names no payment, then still refuses it", async () => {
+    const malformed = {
+      ...event(),
+      type: "payment_intent.payment_failed",
+      payload: { id: "evt_1", data: { object: { last_payment_error: { code: "api_error" } } } },
+    }
+
+    await expect(handlePaymentFailed(malformed)).rejects.toThrow("names no payment intent")
+
+    expect(samplesNamed("payment_failed_total")).toStrictEqual([
+      { value: 1, labels: { decline_code: "api_error", outcome: "errored" } },
+    ])
+  })
+
+  it("counts nothing when the payment succeeded", async () => {
+    await run()
+
+    expect(samplesNamed("payment_failed_total")).toStrictEqual([])
   })
 })
