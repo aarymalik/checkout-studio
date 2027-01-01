@@ -22,12 +22,61 @@ function delivery(overrides: Partial<ReceivedWebhook> = {}): ReceivedWebhook {
     stripeAccountId: "acct_merchant",
     type: "payment_intent.succeeded",
     payload: { id: "evt_1", data: { object: { id: "pi_1", amount: 10_000 } } },
+    // What `paymentIntentIn` reads out of that payload, since the route
+    // supplies it rather than the repository deriving it.
+    stripePaymentIntentId: "pi_1",
     receivedAt: NOW,
     ...overrides,
   }
 }
 
 beforeEach(truncateAll)
+
+/**
+ * The column the reconciliation job reads.
+ *
+ * Tested against `record` rather than against a row written by hand, because
+ * the question is whether the write path keeps what the route extracted. A
+ * fixture that inserts the column itself proves only that the column exists.
+ */
+describe("the payment a delivery is about", () => {
+  it("is kept as the route supplied it", async () => {
+    await webhookEventRepository.record(delivery({ stripePaymentIntentId: "pi_kept" }))
+
+    const stored = await prisma.webhookEvent.findUnique({
+      where: { stripeEventId: "evt_1" },
+      select: { stripePaymentIntentId: true },
+    })
+
+    expect(stored?.stripePaymentIntentId).toBe("pi_kept")
+  })
+
+  it("is null when the delivery is about no payment", async () => {
+    await webhookEventRepository.record(
+      delivery({ type: "charge.refunded", stripePaymentIntentId: null }),
+    )
+
+    const stored = await prisma.webhookEvent.findUnique({
+      where: { stripeEventId: "evt_1" },
+      select: { stripePaymentIntentId: true },
+    })
+
+    expect(stored?.stripePaymentIntentId).toBeNull()
+  })
+
+  /*
+   * The whole point of the column, end to end through the two methods that
+   * write and read it.
+   */
+  it("is what makes the delivery findable by payment", async () => {
+    await webhookEventRepository.record(delivery({ stripePaymentIntentId: "pi_findable" }))
+    await webhookEventRepository.markFailed("evt_1", "not yet", NOW)
+
+    expect(await webhookEventRepository.findArrivingPayments(["pi_findable"], NOW)).toStrictEqual([
+      "pi_findable",
+    ])
+  })
+})
 
 describe("recording a delivery", () => {
   it("says a new event is new", async () => {
@@ -628,5 +677,157 @@ describe("claiming what is due", () => {
     // work again, with its due date untouched by the run that passed it.
     expect(await storedDueDate("evt_locked")).toStrictEqual(new Date(NOW.getTime() - 600_000))
     expect(await webhookEventRepository.claimDue("connect", 10, NOW)).toHaveLength(1)
+  })
+})
+
+/**
+ * Which payments still have a delivery coming.
+ *
+ * The question § Reconciliation cannot answer from the listings, and the one
+ * that decides whether a charge with no order is a payment we have lost or a
+ * payment still on its way. Both ways of being wrong are expensive: saying a
+ * payment is arriving when nothing will arrive hides an orphan charge for
+ * good, and saying nothing is arriving when something is pages on-call about
+ * a payment that was fine.
+ */
+describe("payments with a delivery still coming", () => {
+  const ARRIVED = new Date("2026-06-15T12:00:00.000Z")
+
+  interface Delivery {
+    stripeEventId: string
+    stripePaymentIntentId: string | null
+    status: NonNullable<Prisma.WebhookEventCreateInput["status"]>
+    receivedAt: Date
+  }
+
+  async function arriving(overrides: Partial<Delivery> = {}): Promise<void> {
+    const row: Delivery = {
+      stripeEventId: "evt_arriving",
+      stripePaymentIntentId: "pi_1",
+      status: "failed",
+      receivedAt: ARRIVED,
+      ...overrides,
+    }
+
+    await prisma.webhookEvent.create({
+      data: {
+        stripeEventId: row.stripeEventId,
+        source: "connect",
+        type: "payment_intent.succeeded",
+        payload: { id: row.stripeEventId },
+        status: row.status,
+        stripePaymentIntentId: row.stripePaymentIntentId,
+        receivedAt: row.receivedAt,
+      },
+    })
+  }
+
+  it("names a payment whose delivery is waiting to be retried", async () => {
+    await arriving({ status: "failed" })
+
+    expect(await webhookEventRepository.findArrivingPayments(["pi_1"], ARRIVED)).toStrictEqual([
+      "pi_1",
+    ])
+  })
+
+  /*
+   * Either being handled right now or stranded by a process that died
+   * mid-handler. The second is a known gap in the retry worker, and guessing
+   * against it here would report an orphan for a payment that may yet land.
+   */
+  it("names a payment whose delivery has not been marked either way", async () => {
+    await arriving({ status: "received" })
+
+    expect(await webhookEventRepository.findArrivingPayments(["pi_1"], ARRIVED)).toStrictEqual([
+      "pi_1",
+    ])
+  })
+
+  it("says nothing about a payment whose delivery was handled", async () => {
+    await arriving({ status: "processed" })
+
+    expect(await webhookEventRepository.findArrivingPayments(["pi_1"], ARRIVED)).toStrictEqual([])
+  })
+
+  /*
+   * The important one. An abandoned delivery has had every attempt the
+   * schedule allows, so no order will ever be written for it and the charge
+   * behind it is exactly the orphan the spec pages for.
+   */
+  it("says nothing about a payment whose delivery was abandoned", async () => {
+    await arriving({ status: "abandoned" })
+
+    expect(await webhookEventRepository.findArrivingPayments(["pi_1"], ARRIVED)).toStrictEqual([])
+  })
+
+  /*
+   * Past the retry window `claimDue` stops claiming, so a row older than that
+   * is not coming however it is marked. The two bounds have to agree: a
+   * payment called in flight that the worker will never pick up hides an
+   * orphan charge permanently.
+   */
+  it("says nothing about a delivery older than the retry window", async () => {
+    await arriving({ receivedAt: new Date(ARRIVED.getTime() - 73 * 60 * 60 * 1_000) })
+
+    expect(await webhookEventRepository.findArrivingPayments(["pi_1"], ARRIVED)).toStrictEqual([])
+  })
+
+  it("names a delivery still inside the retry window", async () => {
+    await arriving({ receivedAt: new Date(ARRIVED.getTime() - 71 * 60 * 60 * 1_000) })
+
+    expect(await webhookEventRepository.findArrivingPayments(["pi_1"], ARRIVED)).toStrictEqual([
+      "pi_1",
+    ])
+  })
+
+  it("says nothing about a payment nothing was ever delivered for", async () => {
+    await arriving({ stripePaymentIntentId: "pi_other" })
+
+    expect(await webhookEventRepository.findArrivingPayments(["pi_1"], ARRIVED)).toStrictEqual([])
+  })
+
+  it("asks about every payment it was given, and names only those arriving", async () => {
+    await arriving({ stripeEventId: "evt_a", stripePaymentIntentId: "pi_a", status: "failed" })
+    await arriving({ stripeEventId: "evt_b", stripePaymentIntentId: "pi_b", status: "processed" })
+    await arriving({ stripeEventId: "evt_c", stripePaymentIntentId: "pi_c", status: "received" })
+
+    const named = await webhookEventRepository.findArrivingPayments(
+      ["pi_a", "pi_b", "pi_c", "pi_d"],
+      ARRIVED,
+    )
+
+    expect(named.sort()).toStrictEqual(["pi_a", "pi_c"])
+  })
+
+  /*
+   * Stripe retries one event under several deliveries of its own, and a
+   * payment can also fail and be retried more than once. The caller is asking
+   * a yes-or-no question per payment, so one name is the answer however many
+   * rows stand behind it.
+   */
+  it("names a payment once however many deliveries it has", async () => {
+    await arriving({ stripeEventId: "evt_one", status: "failed" })
+    await arriving({ stripeEventId: "evt_two", status: "received" })
+
+    expect(await webhookEventRepository.findArrivingPayments(["pi_1"], ARRIVED)).toStrictEqual([
+      "pi_1",
+    ])
+  })
+
+  /*
+   * Most rows in this table have no intent: only `payment_intent.*` carries
+   * one. A query that matched them would answer about every charge and
+   * dispute delivery in the window.
+   */
+  it("never names a delivery that is about no payment", async () => {
+    await arriving({ stripePaymentIntentId: null, status: "failed" })
+
+    expect(await webhookEventRepository.findArrivingPayments(["pi_1"], ARRIVED)).toStrictEqual([])
+  })
+
+  it("asks nothing of the database when given no payments", async () => {
+    await arriving({ status: "failed" })
+
+    expect(await webhookEventRepository.findArrivingPayments([], ARRIVED)).toStrictEqual([])
   })
 })

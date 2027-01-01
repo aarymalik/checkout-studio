@@ -1,6 +1,6 @@
 import { after } from "next/server"
 
-import { dispatch, readEvent, verifySignature } from "@checkout-studio/api"
+import { dispatch, paymentIntentIn, readEvent, verifySignature } from "@checkout-studio/api"
 import type { StripeEvent } from "@checkout-studio/api"
 import { stripeConnectionRepository, webhookEventRepository } from "@checkout-studio/database"
 import { logger } from "@checkout-studio/observability"
@@ -128,6 +128,7 @@ export async function POST(request: Request): Promise<Response> {
     stripeAccountId: event.account,
     type: event.type,
     payload: event.payload,
+    stripePaymentIntentId: paymentIntentIn(event.type, event.payload),
     receivedAt: now,
   })
 

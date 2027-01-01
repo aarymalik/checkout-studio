@@ -52,6 +52,18 @@ export interface ReceivedWebhook {
   type: string
   /** The body as it arrived, parsed and whole. */
   payload: Record<string, unknown>
+  /**
+   * The payment this delivery is about, or null.
+   *
+   * Passed in rather than read out of `payload` here. Which field holds the
+   * intent depends on the event type, and that is Stripe's shape — knowledge
+   * that lives in `packages/api`, two layers above this one. `paymentIntentIn`
+   * is the function; this column is only the storage.
+   *
+   * Null for everything but a `payment_intent.*` delivery, on purpose. See the
+   * migration.
+   */
+  stripePaymentIntentId: string | null
   receivedAt: Date
 }
 
@@ -178,6 +190,7 @@ export const webhookEventRepository = {
           stripeAccountId: event.stripeAccountId,
           type: event.type,
           payload: event.payload as object,
+          stripePaymentIntentId: event.stripePaymentIntentId,
           receivedAt: event.receivedAt,
         },
         select: { id: true },
@@ -381,5 +394,73 @@ export const webhookEventRepository = {
       WHERE claimed.id = due.id
       RETURNING claimed."stripeEventId", claimed."stripeAccountId", claimed.type, claimed.payload, claimed.attempts
     `
+  },
+
+  /**
+   * Which of these payments still have a delivery coming.
+   *
+   * The question § Reconciliation cannot answer from the listings. A succeeded
+   * charge with no order of ours is either a payment we have lost or a payment
+   * whose `payment_intent.succeeded` is still being retried, and those are the
+   * same observation until something asks this.
+   *
+   * ## What counts as still coming
+   *
+   * `received` and `failed`, within the retry window. A `failed` row has a
+   * next attempt due; a `received` row either is being handled right now or
+   * was stranded by a process that died mid-handler, and the second of those
+   * is a known gap in the retry worker rather than something to decide here.
+   *
+   * `processed` does not count: the delivery was handled, so if there is no
+   * order it is not because one is on its way. `abandoned` does not count
+   * either, and that is the important one — it has had every attempt the
+   * schedule allows, so an order will never be written and the charge behind
+   * it is exactly the orphan the spec pages for.
+   *
+   * Past the window nothing is claimed any more, so a row older than that is
+   * not coming however it is marked. The bound is `claimDue`'s own, for the
+   * same reason: a delivery this says is in flight and the retry worker will
+   * not pick up would hide an orphan charge for good.
+   */
+  async findArrivingPayments(
+    stripePaymentIntentIds: readonly string[],
+    now = new Date(),
+  ): Promise<string[]> {
+    /*
+     * Not for correctness — `in: []` matches nothing and would answer the same.
+     * It is one saved round trip per account whose charges all matched, which
+     * is every account on a healthy day.
+     */
+    if (stripePaymentIntentIds.length === 0) return []
+
+    const arrivedAfter = new Date(now.getTime() - RETRY_WINDOW_HOURS * 60 * 60 * 1_000)
+
+    const rows = await prisma.webhookEvent.findMany({
+      where: {
+        stripePaymentIntentId: { in: [...stripePaymentIntentIds] },
+        status: { in: ["received", "failed"] },
+        receivedAt: { gt: arrivedAfter },
+      },
+      select: { stripePaymentIntentId: true },
+    })
+
+    /*
+     * The answer is which of the payments asked about were found, rather than
+     * whatever came back. The column is nullable and these rows' values are
+     * not, since the filter above requires each to be one of the ids given —
+     * so answering the question as it was asked avoids a null case that cannot
+     * arise, rather than handling one that never happens.
+     *
+     * A consequence worth knowing before anyone tidies the query: this makes
+     * the `stripePaymentIntentId` filter above redundant for correctness. The
+     * same ids come back without it, because this line narrows to them anyway.
+     * It is there so the database returns a handful of rows instead of every
+     * unfinished delivery in the window, and it is the whole reason
+     * `WebhookEvent_paymentIntent_pending_idx` exists. Removing it would be
+     * silent and would get slower with the table forever.
+     */
+    const found = new Set(rows.map((row) => row.stripePaymentIntentId))
+
+    return stripePaymentIntentIds.filter((id) => found.has(id))
   },
 }

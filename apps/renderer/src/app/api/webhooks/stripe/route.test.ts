@@ -148,8 +148,31 @@ describe("a delivery Stripe signed", () => {
       stripeAccountId: "acct_merchant",
       type: "payment_intent.succeeded",
       payload: EVENT,
+      stripePaymentIntentId: "pi_1",
       receivedAt: NOW,
     })
+  })
+
+  /*
+   * The column reconciliation reads to tell a payment we have lost from one
+   * whose order is still on its way. It is filled in here rather than by the
+   * repository, because which field holds the intent depends on the event
+   * type and that is Stripe's shape, not the database's.
+   */
+  it("records the payment a charge delivery is about as nothing", async () => {
+    const charge = {
+      id: "evt_2",
+      object: "event",
+      type: "charge.refunded",
+      account: "acct_merchant",
+      data: { object: { id: "ch_1", payment_intent: "pi_1" } },
+    }
+
+    await POST(delivery(JSON.stringify(charge)))
+
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "charge.refunded", stripePaymentIntentId: null }),
+    )
   })
 
   it("is verified against the bytes that arrived, not a reserialization", async () => {

@@ -752,6 +752,10 @@ model WebhookEvent {
   attempts Int           @default(0)
   lastError String?
 
+  /// The payment a `payment_intent.*` delivery is about. Null for every other
+  /// type, and for rows written before the column existed.
+  stripePaymentIntentId String?
+
   receivedAt  DateTime  @default(now())
   processedAt DateTime?
   /// When a failed delivery is due to be tried again. Null when none is.

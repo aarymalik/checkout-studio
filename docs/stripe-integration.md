@@ -919,7 +919,15 @@ An order written hours after its charge by a delivery that was retried for a lon
 
 This is the same gap as the orphan direction and wants the same answer. The two populations differ in a way that is exactly usable: a charge whose delivery is being retried has a `WebhookEvent` row, and a charge whose webhook never arrived — the case that must be caught within the hour — has none. So the discriminator is the retry worker's own state rather than a wider window, and reading it costs nothing in timeliness.
 
-It is not built yet. `WebhookEvent` is keyed on the Stripe event id and holds the payment intent inside its JSON payload, so finding one by intent needs either an expression index or a column, which is its own piece of work. **Until it exists, an orphan charge reported by this job may be a payment whose order is still on its way, so the job must not be wired to a pager.**
+`WebhookEvent.stripePaymentIntentId` is how that is asked. The column is filled by the route, from `paymentIntentIn`, because which field holds the intent depends on the event type and that is Stripe's shape — knowledge that belongs in `packages/api`, not two layers down in the repository. Only `payment_intent.*` deliveries carry the intent as `data.object.id`, and only `payment_intent.succeeded` writes an order, so every other type is stored as null on purpose; a charge names its intent one level further down and nothing asks for it.
+
+`findArrivingPayments` answers the question. A payment is still arriving if a delivery for it is `received` or `failed` and arrived inside the retry window. `failed` has a next attempt due. `received` is either being handled right now or was stranded by a process that died mid-handler, which is a known gap in the retry worker rather than something to decide here. `processed` does not count, since the delivery was handled and a missing order is not explained by one on its way. `abandoned` is the important exclusion: it has had every attempt the schedule allows, so no order will ever be written and the charge behind it is exactly the orphan this section pages for.
+
+The window bound is `claimDue`'s own, and the two have to agree. A payment this called in flight that the retry worker will never claim would hide an orphan charge for good.
+
+Rows written before the column exists are null, so a delivery from before it cannot be found by intent. That reads as "nothing in flight" and therefore as an orphan charge, which is the safe direction to be wrong in, and it lasts only as long as the retry window.
+
+**The reconciliation job does not consult this yet — that is the next piece — so an orphan charge it reports may still be a payment whose order is on its way, and it must not be wired to a pager until it does.**
 
 ### What a currency divergence becomes
 
