@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from "vitest"
 
 import { reconciliationRepository } from "../../src"
 import type { FinishedRun, NewDiscrepancy } from "../../src"
-import { prisma, truncateAll } from "../helpers"
+import { projectRepository } from "../../src/repositories/project"
+import { createTenant, prisma, truncateAll } from "../helpers"
 
 /**
  * What reconciliation found, written down.
@@ -294,5 +295,226 @@ describe("a refund we hold and Stripe does not", () => {
     )
 
     expect((await stored(id))?.outcome).toBe("discrepant")
+  })
+})
+
+/**
+ * Whose turn it is to be reconciled.
+ *
+ * The question a scheduled run starts from, and the one place the job decides
+ * who gets checked. Two things have to hold: every active account is eligible
+ * whether or not we hold any record of activity on it — the account whose
+ * every delivery failed is exactly the one to catch — and a limit that bites
+ * must not always bite the same merchants.
+ */
+describe("the accounts a run should check", () => {
+  let accounts = 0
+
+  /** A connected account, on its own project. */
+  async function connected(
+    stripeAccountId: string,
+    status: "active" | "revoked" = "active",
+  ): Promise<string> {
+    accounts += 1
+    const tenant = await createTenant()
+    const project = await projectRepository.create(tenant, {
+      name: "P",
+      slug: `recon-${String(Date.now())}-${String(accounts)}`,
+    })
+
+    await prisma.stripeConnection.create({
+      data: { projectId: project.id, stripeAccountId, status },
+    })
+
+    return project.id
+  }
+
+  /** A run that reached the end of a window for one account. */
+  async function checkedAt(stripeAccountId: string, windowEnd: Date): Promise<void> {
+    await reconciliationRepository.record(
+      run({ stripeAccountId, windowEnd, windowStart: new Date(windowEnd.getTime() - 3_600_000) }),
+    )
+  }
+
+  it("names an account nobody has reconciled", async () => {
+    await connected("acct_new")
+
+    expect(await reconciliationRepository.accountsToReconcile(10)).toStrictEqual(["acct_new"])
+  })
+
+  /*
+   * The spec says "with activity in the window", and read literally that is a
+   * trap: our only measure of activity is orders, and an account whose every
+   * delivery failed has none. Filtering on our own records would blind the job
+   * to the case it exists for.
+   */
+  it("names an account we hold nothing at all for", async () => {
+    await connected("acct_quiet")
+
+    expect(await reconciliationRepository.accountsToReconcile(10)).toStrictEqual(["acct_quiet"])
+  })
+
+  it("leaves out a revoked connection", async () => {
+    await connected("acct_gone", "revoked")
+
+    expect(await reconciliationRepository.accountsToReconcile(10)).toStrictEqual([])
+  })
+
+  /*
+   * `stripeAccountId` is not unique in StripeConnection: one account can serve
+   * several projects. Reconciling per connection would compare the same
+   * charges twice and report every discrepancy as many times over.
+   */
+  it("names an account once however many projects it serves", async () => {
+    await connected("acct_shared")
+    await connected("acct_shared")
+    await connected("acct_shared")
+
+    expect(await reconciliationRepository.accountsToReconcile(10)).toStrictEqual(["acct_shared"])
+  })
+
+  it("puts the one checked longest ago first", async () => {
+    await connected("acct_recent")
+    await connected("acct_stale")
+
+    await checkedAt("acct_recent", new Date("2026-06-15T12:00:00.000Z"))
+    await checkedAt("acct_stale", new Date("2026-06-15T06:00:00.000Z"))
+
+    expect(await reconciliationRepository.accountsToReconcile(10)).toStrictEqual([
+      "acct_stale",
+      "acct_recent",
+    ])
+  })
+
+  /*
+   * Ahead of everyone, because there is no evidence it has ever been checked.
+   */
+  it("puts an account nobody has checked ahead of one that has been", async () => {
+    await connected("acct_checked")
+    await connected("acct_never")
+
+    await checkedAt("acct_checked", new Date("2026-06-15T06:00:00.000Z"))
+
+    expect(await reconciliationRepository.accountsToReconcile(10)).toStrictEqual([
+      "acct_never",
+      "acct_checked",
+    ])
+  })
+
+  /*
+   * A failed run is a record that the account was *not* checked. Counting it
+   * as progress would push a permanently unreadable account to the back of the
+   * queue, which is the opposite of what its failures should do.
+   */
+  it("does not count a failed run as having checked the account", async () => {
+    await connected("acct_failing")
+    await connected("acct_fine")
+
+    await checkedAt("acct_fine", new Date("2026-06-15T06:00:00.000Z"))
+    await reconciliationRepository.record(
+      run({
+        stripeAccountId: "acct_failing",
+        windowEnd: new Date("2026-06-15T12:00:00.000Z"),
+        lastError: "Stripe would not answer",
+      }),
+    )
+
+    expect(await reconciliationRepository.accountsToReconcile(10)).toStrictEqual([
+      "acct_failing",
+      "acct_fine",
+    ])
+  })
+
+  it("goes by the most recent successful run, not the first", async () => {
+    await connected("acct_busy")
+    await connected("acct_idle")
+
+    await checkedAt("acct_busy", new Date("2026-06-15T06:00:00.000Z"))
+    await checkedAt("acct_busy", new Date("2026-06-15T12:00:00.000Z"))
+    await checkedAt("acct_idle", new Date("2026-06-15T09:00:00.000Z"))
+
+    expect(await reconciliationRepository.accountsToReconcile(10)).toStrictEqual([
+      "acct_idle",
+      "acct_busy",
+    ])
+  })
+
+  it("hands back no more than it was asked for", async () => {
+    await connected("acct_one")
+    await connected("acct_two")
+    await connected("acct_three")
+
+    expect(await reconciliationRepository.accountsToReconcile(2)).toHaveLength(2)
+  })
+
+  /*
+   * With the oldest first, a limit that bites costs every account a little
+   * delay rather than starving the unlucky ones completely: the ones it
+   * skipped this time are at the front next time.
+   */
+  it("gives the skipped accounts the front of the queue next time", async () => {
+    await connected("acct_a")
+    await connected("acct_b")
+    await connected("acct_c")
+
+    const first = await reconciliationRepository.accountsToReconcile(2)
+
+    for (const stripeAccountId of first) {
+      await checkedAt(stripeAccountId, new Date("2026-06-15T12:00:00.000Z"))
+    }
+
+    const second = await reconciliationRepository.accountsToReconcile(2)
+
+    expect(second[0]).not.toBeUndefined()
+    expect(first).not.toContain(second[0])
+  })
+
+  it("names nothing when no account is connected", async () => {
+    expect(await reconciliationRepository.accountsToReconcile(10)).toStrictEqual([])
+  })
+})
+
+describe("how many accounts there are to get through", () => {
+  let counted = 0
+
+  async function connected(
+    stripeAccountId: string,
+    status: "active" | "revoked" = "active",
+  ): Promise<void> {
+    counted += 1
+    const tenant = await createTenant()
+    const project = await projectRepository.create(tenant, {
+      name: "P",
+      slug: `count-${String(Date.now())}-${String(counted)}`,
+    })
+
+    await prisma.stripeConnection.create({
+      data: { projectId: project.id, stripeAccountId, status },
+    })
+  }
+
+  it("counts each active account once", async () => {
+    await connected("acct_one")
+    await connected("acct_two")
+
+    expect(await reconciliationRepository.countAccountsToReconcile()).toBe(2)
+  })
+
+  it("counts an account serving several projects once", async () => {
+    await connected("acct_shared")
+    await connected("acct_shared")
+
+    expect(await reconciliationRepository.countAccountsToReconcile()).toBe(1)
+  })
+
+  it("does not count a revoked connection", async () => {
+    await connected("acct_live")
+    await connected("acct_gone", "revoked")
+
+    expect(await reconciliationRepository.countAccountsToReconcile()).toBe(1)
+  })
+
+  it("is nothing when no account is connected", async () => {
+    expect(await reconciliationRepository.countAccountsToReconcile()).toBe(0)
   })
 })

@@ -913,6 +913,20 @@ The small reason is duplication: a charge in the overlap was already reported by
 
 The larger reason is the attribution ceiling. A merchant who uses their Stripe account for their own business has every one of their own charges unmatched, forever. Asking Stripe about the grace region's worth of them as well would spend a budget of two hundred on charges this run is not answering for.
 
+### The sweep, and which accounts it reaches
+
+`sweepAccounts` is the loop around `reconcileAccount`, and the only things it decides are which accounts and over what period. `POST /api/reconciliation` is what calls it, behind the same bearer token as the retry endpoint — see [deployment.md](./deployment.md) § Scheduled Work for the schedule itself.
+
+The window is the hour that closed five minutes ago, not the hour up to this moment. A charge taken thirty seconds ago whose delivery is still in Stripe's own queue would otherwise be compared before anything could have recorded it, and every run would report its last few seconds of takings as suspicious. The hold need not be long, because `findArrivingPayments` already answers for a delivery that is genuinely late; it covers only the gap between a charge existing and anything at all knowing about it. Consecutive runs an hour apart tile exactly.
+
+**Every active account, not only the ones with activity.** The spec says "for each connected account with activity in the window", and read literally that is a trap: our only measure of activity is orders, and an account whose every delivery failed has none — which is exactly the account this job exists to catch. So the cost is one charge listing per active account per run whether or not anything happened. An empty window is a cheap answer; not asking is a missing one. Revoked connections are left out, because Stripe refuses the key and every run against one would be the same failed row forever.
+
+Accounts are taken least-recently-reconciled first, twenty-five to a run, and a failed run does not count as having checked anything. Ordering that way means a limit which bites costs every account a little delay instead of starving the unlucky ones, and not counting failures means a permanently unreadable account keeps coming back to the front rather than being pushed to the end by its own failures. One account is reconciled at a time: twenty-five listings and several hundred intent retrievals fired at once would be throttled into failing runs for accounts that were fine.
+
+A sweep reports what it did not reach. Persistently above zero means the installation has outgrown one run an hour.
+
+What the job does not yet do is cover a window it missed. An account that was skipped, or reached and failed, goes to the front of the queue next time — but over the new hour, not the one it lost. Catching up means a window derived per account from its last successful run, with a ceiling so a dormant account does not ask for a month of charges at once, and that is its own piece of work.
+
 ### An unmatched charge has three ways to go
 
 The window is the wrong instrument for a late order, and the retry worker's own state is the right one. An order written hours after its charge by a long retry would read as an orphan at any window width that is affordable, so `reconcileAccount` asks `findArrivingPayments` instead:

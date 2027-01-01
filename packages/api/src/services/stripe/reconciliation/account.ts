@@ -120,6 +120,15 @@ export interface ReconciledAccount {
    */
   arriving: number
   discrepancies: number
+  /**
+   * How many of those were orphan charges.
+   *
+   * Separated from the rest because it is the one finding that means a
+   * customer paid and we have no record of it, and the only one the spec sends
+   * to on-call. A caller aggregating over accounts needs it without reading
+   * the report back.
+   */
+  orphans: number
   /** Why the run could not be completed. Null when it was. */
   lastError: string | null
 }
@@ -296,6 +305,7 @@ async function write(run: AccountRun, result: RunResult): Promise<ReconciledAcco
     ordersChecked: result.ordersChecked,
     arriving: result.arriving,
     discrepancies: result.discrepancies.length,
+    orphans,
     lastError: result.lastError,
   }
 }
