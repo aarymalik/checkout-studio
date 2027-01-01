@@ -119,6 +119,82 @@ export const reconciliationRepository = {
    * orphan charges under a run that claims to be clean would be worse than
    * no report at all.
    */
+  /**
+   * Which connected accounts are next to be reconciled, least recent first.
+   *
+   * ## Every active account, not only the busy ones
+   *
+   * docs/stripe-integration.md § Reconciliation says "for each connected
+   * account with activity in the window", and read literally that is a trap.
+   * Our only measure of activity is orders, and an account whose every
+   * delivery failed has no orders and no activity by that measure — which is
+   * exactly the account the job exists to catch. Filtering on our own records
+   * would blind it to the case it is for.
+   *
+   * So the cost is one charge listing per active account per run, whether or
+   * not anything happened. An empty window is a cheap answer; not asking is a
+   * missing one.
+   *
+   * ## Revoked connections are left out
+   *
+   * A revoked connection cannot be read — Stripe refuses the key — so every
+   * run against one would be a failed row saying the same thing forever. What
+   * a merchant's history needs after a disconnection is
+   * § Connect Disconnection's business, not an hourly job's.
+   *
+   * ## Distinct by account, not by connection
+   *
+   * `stripeAccountId` is not unique in `StripeConnection`: one account can
+   * serve several projects. Reconciling per connection would compare the same
+   * charges two or three times and report every discrepancy as many times
+   * over.
+   *
+   * ## Least recently reconciled first
+   *
+   * The caller takes a limited number per run, so the order decides who waits.
+   * Oldest first, with accounts nobody has ever reconciled ahead of everyone —
+   * that way a cap that is too small slows every account down a little instead
+   * of starving the unlucky ones completely.
+   *
+   * A failed run does not count as having been reconciled. It is a record that
+   * the account was *not* checked, and treating it as progress would push a
+   * permanently unreadable account to the back of the queue, which is the
+   * opposite of what its repeated failures should do.
+   */
+  async accountsToReconcile(limit: number): Promise<string[]> {
+    const rows = await prisma.$queryRaw<{ stripeAccountId: string }[]>`
+      SELECT connected."stripeAccountId"
+      FROM "StripeConnection" AS connected
+      LEFT JOIN "ReconciliationRun" AS checked
+        ON checked."stripeAccountId" = connected."stripeAccountId"
+        AND checked.outcome <> 'failed'
+      WHERE connected.status = 'active'
+      GROUP BY connected."stripeAccountId"
+      ORDER BY MAX(checked."windowEnd") ASC NULLS FIRST
+      LIMIT ${limit}
+    `
+
+    return rows.map((row) => row.stripeAccountId)
+  },
+
+  /**
+   * How many active accounts there are to get through in all.
+   *
+   * Counted so a run can say what it did not reach. A leftover figure that is
+   * persistently above zero is the only sign that the cap, or how often the
+   * job runs, is wrong — without it an installation reconciling a third of its
+   * merchants looks exactly like one reconciling all of them.
+   */
+  async countAccountsToReconcile(): Promise<number> {
+    const rows = await prisma.stripeConnection.findMany({
+      where: { status: "active" },
+      select: { stripeAccountId: true },
+      distinct: ["stripeAccountId"],
+    })
+
+    return rows.length
+  },
+
   async record(run: FinishedRun): Promise<string> {
     const outcome: ReconciliationOutcome =
       run.lastError !== undefined ? "failed" : run.discrepancies.length > 0 ? "discrepant" : "clean"

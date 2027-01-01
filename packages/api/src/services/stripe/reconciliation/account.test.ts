@@ -153,6 +153,7 @@ describe("a window that reconciled", () => {
       ordersChecked: 1,
       arriving: 0,
       discrepancies: 0,
+      orphans: 0,
       lastError: null,
     })
   })
@@ -304,6 +305,9 @@ describe("what it finds", () => {
 
     expect(recordedKinds()).toStrictEqual(["orphan_charge"])
     expect(result.discrepancies).toBe(1)
+    // Counted apart from the rest: it is the one finding that means a customer
+    // paid and we have no record, and the only one the spec pages for.
+    expect(result.orphans).toBe(1)
   })
 
   it("records nothing for an unmatched charge Stripe says was the merchant's", async () => {
@@ -319,6 +323,16 @@ describe("what it finds", () => {
     await reconcileAccount(aRun())
 
     expect(recordedKinds()).toStrictEqual(["phantom_order"])
+  })
+
+  /*
+   * A phantom order is a critical alert too, but it is not the one that means
+   * money arrived and vanished, so it is not counted among the orphans.
+   */
+  it("does not count a phantom order as an orphan", async () => {
+    stripeAnswers([])
+
+    expect((await reconcileAccount(aRun())).orphans).toBe(0)
   })
 
   it("records everything it found in one row", async () => {

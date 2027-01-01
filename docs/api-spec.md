@@ -914,6 +914,31 @@ Authorization: Bearer <WEBHOOK_RETRY_SECRET>
 
 It answers with what the run did rather than acknowledging ahead of it: a scheduler has no deadline to beat, and the summary is the only way anything learns that a run abandoned a delivery. `abandoned` should always be zero — see [stripe-integration.md](./stripe-integration.md) § Retry & Backlog for what a non-zero count means. Calling it twice at once is safe; the second run is handed the deliveries the first did not take.
 
+### Reconciliation
+
+```
+POST   /api/reconciliation             apps/renderer   Checks Stripe against our orders
+```
+
+Our own scheduler again, behind the same `WEBHOOK_RETRY_SECRET` — both endpoints are one caller reaching one deployment, and a second secret would double what has to be rotated to separate them. Not filed under `webhooks`, because nothing here handles an event and nothing Stripe sends arrives here.
+
+```
+Authorization: Bearer <WEBHOOK_RETRY_SECRET>
+
+200  {
+       "windowStart": "2026-06-15T11:02:00.000Z",
+       "windowEnd": "2026-06-15T12:02:00.000Z",
+       "accounts": 25, "skipped": 0,
+       "discrepancies": 2, "orphans": 0, "failed": 0
+     }
+401  { "error": "This endpoint is not open." }
+500  { "error": "The sweep could not be completed." }
+```
+
+`accounts` is how many were reconciled and `skipped` how many active accounts the run did not reach; `failed` counts the accounts whose own run could not be completed, which is a row in the report rather than a 500 here. A 500 means something further out — the report unwritable, or the account list unreadable.
+
+The numbers to watch are `orphans`, which means a customer paid and we have no record, and a `skipped` that is persistently above zero, which means the installation has outgrown one run an hour. See [stripe-integration.md](./stripe-integration.md) § Reconciliation and [deployment.md](./deployment.md) § Scheduled Work.
+
 ---
 
 # AI

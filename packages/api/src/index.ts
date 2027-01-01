@@ -27,6 +27,8 @@ export type { Comparison, UnmatchedCharge } from "./services/stripe/reconciliati
 export { attributeCharges } from "./services/stripe/reconciliation/attribute"
 export type { Attribution } from "./services/stripe/reconciliation/attribute"
 export { reconcileAccount } from "./services/stripe/reconciliation/account"
+export { sweepAccounts } from "./services/stripe/reconciliation/sweep"
+export type { SweepRun, SweepSummary } from "./services/stripe/reconciliation/sweep"
 export type { AccountRun, ReconciledAccount } from "./services/stripe/reconciliation/account"
 export { retrieveCharge } from "./services/stripe/charges/retrieve"
 export { retrieveDispute } from "./services/stripe/disputes/retrieve"

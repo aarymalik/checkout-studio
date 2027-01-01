@@ -416,6 +416,25 @@ Overlapping runs are safe. Two at once take different deliveries, and one that o
 
 A response other than 200 should page nobody by itself, but a run reporting `abandoned` above zero means a handler went missing in a deploy, and that will not fix itself.
 
+```
+Hourly
+
+POST https://<renderer>/api/reconciliation
+Authorization: Bearer <WEBHOOK_RETRY_SECRET>
+```
+
+Checks that Stripe's charges and our orders agree, per [stripe-integration.md](./stripe-integration.md) § Reconciliation. The same secret as the retry endpoint, deliberately: both callers are our own scheduler reaching the same deployment, and a second secret would double what has to be rotated to separate two callers that are one.
+
+**This is the check that catches a payment we never recorded.** Every other safeguard reduces the chance of divergence; this is the one that notices when they failed. An installation where it was never configured looks exactly like one where nothing has ever gone wrong — which is the failure the job exists to rule out, so it must not be the failure the schedule has. Verify it after the first deployment of each environment.
+
+Hourly, not more often. A run reconciles the hour that closed five minutes ago, and two runs an hour apart tile exactly. Running it more frequently is safe but wasteful: windows overlap, and a discrepancy inside the overlap is recorded twice.
+
+One run reconciles at most twenty-five accounts, least recently checked first. Watch `skipped` in the response. Zero means the sweep got through every connected account; persistently above zero means an installation has outgrown one run an hour, and accounts are being checked less often than the spec promises. That is the number to alert on, not the response status.
+
+`orphans` above zero is the one that pages. It means a customer paid and we have no record of it.
+
+A missed run is not self-healing, unlike the retry endpoint. An account skipped or failed goes to the front of the queue, but over the next hour — not the one it lost. A window nothing reconciled stays unreconciled.
+
 ---
 
 # Database Deployment
