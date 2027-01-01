@@ -4,7 +4,11 @@ import { compare } from "./compare"
 
 import type { ListedCharge } from "../charges/list"
 
-import { orderRepository, reconciliationRepository } from "@checkout-studio/database"
+import {
+  orderRepository,
+  reconciliationRepository,
+  webhookEventRepository,
+} from "@checkout-studio/database"
 import type { NewDiscrepancy, ReconciliationWindow } from "@checkout-studio/database"
 import { logger } from "@checkout-studio/observability"
 
@@ -47,11 +51,14 @@ import { logger } from "@checkout-studio/observability"
  *
  * Minutes buy the common case for almost nothing — a prompt delivery that
  * straddled a boundary, and the first two retries at one and five minutes.
- * What they do not buy is an order written hours late by a delivery that was
- * retried for a long time, whose charge then reads as an orphan. That gap is
- * real and is recorded in the doc: it is the same gap as the orphan direction
- * and wants the same answer, which is the retry worker's own state rather
- * than a wider window.
+ * What they do not buy is an order written hours late by a delivery retried
+ * for a long time, and no width can: seventy-two hours is where that ends and
+ * seventy-two hours is unusable. The window is the wrong instrument for it.
+ *
+ * `findArrivingPayments` is the right one. A charge whose delivery is still
+ * coming is not an orphan, whether it is four minutes late or forty hours, and
+ * asking the retry worker's own state costs one query rather than seventy-two
+ * times the page budget.
  *
  * ## A finding belongs to the run whose window holds the thing it is about
  *
@@ -104,6 +111,14 @@ export interface ReconciledAccount {
   /** Charges inside the exact window. The grace region is not counted. */
   chargesChecked: number
   ordersChecked: number
+  /**
+   * Charges with no order yet whose delivery is still coming.
+   *
+   * Not discrepancies, and reported because a clean run with fifty of these is
+   * a different situation from a clean run with none: it says the retry worker
+   * is behind, which nothing else in the report would show.
+   */
+  arriving: number
   discrepancies: number
   /** Why the run could not be completed. Null when it was. */
   lastError: string | null
@@ -163,8 +178,34 @@ export async function reconcileAccount(run: AccountRun): Promise<ReconciledAccou
      */
     const reportable = new Set(listed.value.charges.filter(inWindow).map((charge) => charge.id))
 
+    /*
+     * The three-way split an unmatched charge actually has.
+     *
+     * A delivery still arriving means the order is on its way: ours, pending,
+     * and not a discrepancy. No delivery at all leaves the question
+     * `attributeCharges` answers — ours and lost, or the merchant's own.
+     *
+     * Asked before the attribution and not after, so that a payment whose
+     * order is merely late does not spend one of the two hundred calls that
+     * budget allows. On an account whose retry worker is behind, that is the
+     * difference between asking about the few charges in question and
+     * exhausting the budget on charges that are fine.
+     *
+     * The clock is the run's own rather than the window's end. The question is
+     * whether a delivery is coming now, which a window reconciled after the
+     * fact has nothing to say about.
+     */
+    const unmatchedInWindow = comparison.unmatchedCharges.filter(inWindow)
+
+    const arriving = new Set(
+      await webhookEventRepository.findArrivingPayments(
+        unmatchedInWindow.map((charge) => charge.paymentIntentId),
+        run.startedAt,
+      ),
+    )
+
     const attribution = await attributeCharges(
-      comparison.unmatchedCharges.filter(inWindow),
+      unmatchedInWindow.filter((charge) => !arriving.has(charge.paymentIntentId)),
       stripeAccountId,
       run.secretKey,
     )
@@ -179,6 +220,7 @@ export async function reconcileAccount(run: AccountRun): Promise<ReconciledAccou
     return await write(run, {
       chargesChecked: reportable.size,
       ordersChecked: orders.orders.length,
+      arriving: arriving.size,
       discrepancies,
       lastError: attribution.unreadable,
     })
@@ -199,6 +241,7 @@ async function failed(run: AccountRun, reason: string): Promise<ReconciledAccoun
   return write(run, {
     chargesChecked: 0,
     ordersChecked: 0,
+    arriving: 0,
     discrepancies: [],
     lastError: reason,
   })
@@ -207,6 +250,7 @@ async function failed(run: AccountRun, reason: string): Promise<ReconciledAccoun
 interface RunResult {
   chargesChecked: number
   ordersChecked: number
+  arriving: number
   discrepancies: NewDiscrepancy[]
   lastError: string | null
 }
@@ -240,6 +284,7 @@ async function write(run: AccountRun, result: RunResult): Promise<ReconciledAcco
     windowEnd: run.window.end.toISOString(),
     chargesChecked: result.chargesChecked,
     ordersChecked: result.ordersChecked,
+    arriving: result.arriving,
     discrepancies: result.discrepancies.length,
     orphans,
     ...(result.lastError === null ? {} : { lastError: result.lastError }),
@@ -249,6 +294,7 @@ async function write(run: AccountRun, result: RunResult): Promise<ReconciledAcco
     runId,
     chargesChecked: result.chargesChecked,
     ordersChecked: result.ordersChecked,
+    arriving: result.arriving,
     discrepancies: result.discrepancies.length,
     lastError: result.lastError,
   }

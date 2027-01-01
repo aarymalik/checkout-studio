@@ -913,11 +913,21 @@ The small reason is duplication: a charge in the overlap was already reported by
 
 The larger reason is the attribution ceiling. A merchant who uses their Stripe account for their own business has every one of their own charges unmatched, forever. Asking Stripe about the grace region's worth of them as well would spend a budget of two hundred on charges this run is not answering for.
 
-### The gap this leaves
+### An unmatched charge has three ways to go
 
-An order written hours after its charge by a delivery that was retried for a long time leaves that charge reading as an orphan. Fifteen minutes covers a prompt delivery and the schedule's first two retries, at one and five minutes; it does not cover the later ones, and no window width can cover them without the page-budget problem above.
+The window is the wrong instrument for a late order, and the retry worker's own state is the right one. An order written hours after its charge by a long retry would read as an orphan at any window width that is affordable, so `reconcileAccount` asks `findArrivingPayments` instead:
 
-This is the same gap as the orphan direction and wants the same answer. The two populations differ in a way that is exactly usable: a charge whose delivery is being retried has a `WebhookEvent` row, and a charge whose webhook never arrived — the case that must be caught within the hour — has none. So the discriminator is the retry worker's own state rather than a wider window, and reading it costs nothing in timeliness.
+- **A delivery still coming** — the order is on its way. Ours, pending, and not a discrepancy. Four minutes late or forty hours, the answer is the same.
+- **No delivery, and the intent carries a `pageId`** — ours, and lost. An `orphan_charge`.
+- **No delivery, and no `pageId`** — the merchant's own payment, on their own account. Not reported.
+
+The two populations that matter are separable precisely because a delivery being retried leaves a row and a delivery that never arrived does not — and the second is the case that must be caught within the hour, so nothing is given up in timeliness.
+
+It is asked before the attribution, not after. On an account whose retry worker is behind, spending the two-hundred-call budget on payments that are merely late would leave none for the charges actually in question.
+
+The clock is the run's own rather than the window's end, because the question is whether a delivery is coming _now_, which a window reconciled after the fact has nothing to say about.
+
+A run also reports how many payments were still arriving. A clean run with fifty of those is a different situation from a clean run with none — it says the retry worker is behind — and the report itself would not show it.
 
 `WebhookEvent.stripePaymentIntentId` is how that is asked. The column is filled by the route, from `paymentIntentIn`, because which field holds the intent depends on the event type and that is Stripe's shape — knowledge that belongs in `packages/api`, not two layers down in the repository. Only `payment_intent.*` deliveries carry the intent as `data.object.id`, and only `payment_intent.succeeded` writes an order, so every other type is stored as null on purpose; a charge names its intent one level further down and nothing asks for it.
 
@@ -927,7 +937,7 @@ The window bound is `claimDue`'s own, and the two have to agree. A payment this 
 
 Rows written before the column exists are null, so a delivery from before it cannot be found by intent. That reads as "nothing in flight" and therefore as an orphan charge, which is the safe direction to be wrong in, and it lasts only as long as the retry window.
 
-**The reconciliation job does not consult this yet — that is the next piece — so an orphan charge it reports may still be a payment whose order is on its way, and it must not be wired to a pager until it does.**
+`reconcileAccount` consults this before attributing anything, so an orphan charge it reports is a payment with no delivery coming rather than one whose order is merely late.
 
 ### What a currency divergence becomes
 
