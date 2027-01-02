@@ -22,6 +22,8 @@ const INTENT = {
   amount_received: 10_000,
   currency: "gbp",
   metadata: { pageId: "page_1", revisionId: "rev_1", quoteId: "qt_1" },
+  /** 2026-06-15T11:58:30Z, computed rather than guessed. */
+  created: 1_781_524_710,
   // Expanded, so the response carries the object rather than its id.
   payment_method: { id: "pm_1", object: "payment_method", type: "card", card: { brand: "visa" } },
 }
@@ -99,6 +101,7 @@ describe("what comes back", () => {
         amountReceived: 10_000,
         currency: "gbp",
         metadata: { pageId: "page_1", revisionId: "rev_1", quoteId: "qt_1" },
+        createdAt: new Date("2026-06-15T11:58:30.000Z"),
         method: "card",
       },
     })
@@ -275,5 +278,46 @@ describe("how they paid", () => {
 
   it("does not throw on a card that is not an object", async () => {
     expect(await methodOf({ type: "card", card: "visa" })).toBe("card")
+  })
+})
+
+/**
+ * When Stripe created the intent.
+ *
+ * The start of `payment_duration_ms`. It is in the response this call already
+ * makes, which is why the measurement needs no column of ours and no second
+ * round trip on the path that turns a payment into an order.
+ */
+describe("when the intent was made", () => {
+  async function createdAtFor(created: unknown): Promise<Date | null | undefined> {
+    answers({ ...INTENT, created })
+
+    const outcome = await retrieveIntent("pi_1", ACCOUNT, KEY)
+
+    return outcome.ok ? outcome.value.createdAt : undefined
+  }
+
+  it("comes through as the instant Stripe stamped, from seconds", async () => {
+    expect(await createdAtFor(1_781_524_710)).toStrictEqual(new Date("2026-06-15T11:58:30.000Z"))
+  })
+
+  /*
+   * Null rather than now. A missing stamp read as the current moment reports
+   * a zero-length payment, which is the one answer that makes a slow one
+   * invisible.
+   */
+  it("is null rather than now when Stripe sent nothing usable", async () => {
+    for (const created of [undefined, 0, -1, 1.5, "1781524710", null]) {
+      expect(await createdAtFor(created), String(created)).toBeNull()
+    }
+  })
+
+  it("does not stop the intent being read", async () => {
+    answers({ ...INTENT, created: undefined })
+
+    const outcome = await retrieveIntent("pi_1", ACCOUNT, KEY)
+
+    expect(outcome.ok).toBe(true)
+    expect(outcome.ok && outcome.value.amountReceived).toBe(10_000)
   })
 })

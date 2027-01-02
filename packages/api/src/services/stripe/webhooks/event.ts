@@ -1,5 +1,7 @@
 import { z } from "zod"
 
+import { stripeSeconds } from "../client"
+
 /**
  * Reading a verified delivery into the event it claims to be.
  *
@@ -136,14 +138,7 @@ export type EventOutcome = { ok: true; event: StripeEvent } | { ok: false; reaso
  * value costs one uncounted sample.
  */
 export function createdAtIn(payload: Record<string, unknown>): Date | null {
-  const created = payload["created"]
-
-  // The `typeof` is what narrows `unknown` for TypeScript; `Number.isInteger`
-  // is not a type guard. At runtime it is redundant, since that call is false
-  // for everything that is not a number.
-  if (typeof created !== "number" || !Number.isInteger(created) || created <= 0) return null
-
-  return new Date(created * 1_000)
+  return stripeSeconds(payload["created"])
 }
 
 export function readEvent(payload: string): EventOutcome {

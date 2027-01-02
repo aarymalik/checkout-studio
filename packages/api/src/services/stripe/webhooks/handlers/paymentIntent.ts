@@ -164,6 +164,27 @@ export async function handlePaymentSucceeded(
      * `order_creation_failed_total`, which is the signal the P1 rule reads.
      */
     metrics.increment("order_created_total")
+
+    /*
+     * From the moment we told Stripe what to charge to the moment Stripe
+     * recorded it as paid. Both ends are Stripe's own clocks, which is the
+     * reason for choosing them: the interval then contains the customer
+     * reaching for a card, the issuer, and any bank challenge, and contains
+     * none of our delivery or processing latency — that is `webhook_lag_ms`,
+     * measured separately, and folding the two together would leave neither
+     * able to answer what it is for.
+     *
+     * Skipped when either stamp is missing, and when the pair runs backwards.
+     * A negative duration is not a fast payment and has no place in a
+     * histogram; it means two Stripe clocks disagreed, which is worth nothing
+     * except not being recorded as a number.
+     */
+    const started = retrieved.value.createdAt
+    const paidAt = event.createdAt
+
+    if (started !== null && paidAt !== null && paidAt.getTime() >= started.getTime()) {
+      metrics.histogram("payment_duration_ms", paidAt.getTime() - started.getTime())
+    }
   }
 
   /*

@@ -73,6 +73,25 @@ interface StripeRefusal {
   error_description?: unknown
 }
 
+/**
+ * A Stripe timestamp, which is seconds, as an instant.
+ *
+ * Null for anything unusable rather than a fallback to now. Both callers feed
+ * a metric that measures a delay, and a missing stamp read as the current
+ * moment reports zero — which is the one answer that makes a delay invisible.
+ *
+ * Shared because the two readings have to agree: `webhook_lag_ms` starts at an
+ * event's stamp and `payment_duration_ms` ends at the same one, so a guard
+ * written twice is a guard that can come to differ.
+ */
+export function stripeSeconds(value: unknown): Date | null {
+  // The `typeof` narrows `unknown` for TypeScript; `Number.isInteger` is not a
+  // type guard. At runtime it is redundant, being false for every non-number.
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) return null
+
+  return new Date(value * 1_000)
+}
+
 function refusalFrom(status: number, body: unknown): StripeOutcome<never> {
   const parsed = (typeof body === "object" && body !== null ? body : {}) as StripeRefusal
 

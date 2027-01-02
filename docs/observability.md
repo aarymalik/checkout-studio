@@ -514,6 +514,20 @@ The write is wrapped only to be classified and re-raised. `dispatch` still marks
 
 A payment that is not ours counts as neither. It is a merchant taking money through their own integration, and counting those would put every one of them into a P1 alert.
 
+**As built — how long a payment took.**
+
+`payment_duration_ms` runs from the moment we told Stripe what to charge to the moment Stripe recorded it as paid: the intent's `created` to the event's. Both ends are Stripe's own clocks, and that is the reason for choosing them.
+
+The interval then contains what a reader would expect it to — the customer reaching for a card, the issuer, a bank challenge — and contains none of our delivery or processing latency. That part is `webhook_lag_ms`, measured separately, and folding the two together would leave neither able to answer what it is for: a delivery retried for an hour would otherwise report an hour-long payment.
+
+Three starting points were available and they are not interchangeable. The session's `createdAt` measures reading and filling in the form as much as paying, which makes it a funnel metric wearing a payment's name. The customer's first press of Pay is the tightest number, and we do not observe it server-side at all. The intent's creation is the one that means "from ready-to-pay to paid", and it needed no column of ours: it is already in the response the retrieval § Order Creation requires.
+
+No sample is recorded when either stamp is missing, nor when the pair runs backwards. A negative duration is not a fast payment — it means two Stripe clocks disagreed, and a histogram has nowhere sensible to put it. Zero is recorded, because a payment can complete inside a second and that is a real measurement.
+
+It sits behind the same guard as the order counter, so a retried delivery does not report its payment twice.
+
+The reader that turns Stripe's seconds into an instant is shared with `webhook_lag_ms`, deliberately: one metric starts at an event's stamp and the other ends at the same one, so a guard written twice is a guard that can come to differ.
+
 ### Publishing
 
 ```
