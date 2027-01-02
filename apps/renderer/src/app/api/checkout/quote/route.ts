@@ -1,6 +1,7 @@
 import { rateLimit } from "@checkout-studio/cache"
 import { checkoutSessionRepository, couponRepository } from "@checkout-studio/database"
 import { buildQuote, signQuote } from "@checkout-studio/api"
+import { metrics } from "@checkout-studio/observability"
 import { randomUUID } from "node:crypto"
 
 import { selectionsIn } from "../selections"
@@ -132,6 +133,23 @@ export async function POST(request: Request): Promise<Response> {
         : { userAgent: request.headers.get("user-agent") ?? "" }),
       now,
     }))
+
+  /*
+   * A started checkout, which is what a session being opened here means.
+   *
+   * docs/observability.md § Checkout & Payments separates a view from a
+   * start, and this is the start: a browser only reaches the quote endpoint
+   * once somebody has a cart to price. A view is a render and never touches
+   * the server at all — see the note in that section.
+   *
+   * Counted on a session being created and not on every quote. A customer
+   * who changes quantity four times re-prices four times against the one
+   * session, and counting those would make the conversion rate a function of
+   * how indecisive people are.
+   */
+  if (existing === null) {
+    metrics.increment("checkout_start_total")
+  }
 
   const coupon =
     selections.couponCode === undefined || selections.couponCode.trim() === ""

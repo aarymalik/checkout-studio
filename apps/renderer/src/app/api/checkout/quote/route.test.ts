@@ -13,7 +13,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
  * which pages exist, and that a session is issued once and then reused.
  */
 
+import { metricsSink } from "@checkout-studio/observability"
+import type { MetricLabels } from "@checkout-studio/observability"
+
 const SECRET = "a-signing-secret-of-at-least-32-chars"
+
+/**
+ * The real metrics client and sink. The label set is enforced by the client's
+ * own types, so a mock would leave these passing against labels it rejects.
+ */
+function samplesNamed(name: string): { value: number; labels: MetricLabels }[] {
+  return metricsSink
+    .samples()
+    .filter((sample) => sample.name === name)
+    .map((sample) => ({ value: sample.value, labels: sample.labels }))
+}
 
 const { rateLimit, resolveRevisionToPrice, find, open, recordQuote, findForQuote } = vi.hoisted(
   () => ({
@@ -83,6 +97,7 @@ const CART = { pageId: "page_1", selections: { items: [{ nodeId: "p1", quantity:
 
 beforeEach(() => {
   vi.clearAllMocks()
+  metricsSink.clear()
   rateLimit.mockResolvedValue({ allowed: true, retryAfter: 0 })
   resolveRevisionToPrice.mockResolvedValue({
     document: schemaOf(),
@@ -335,5 +350,77 @@ describe("coupons", () => {
 
     expect(body.quote.discount).toBe(1000)
     expect(body.quote.total).toBe(9000)
+  })
+})
+
+/**
+ * The start of the funnel, as far as the server sees one.
+ *
+ * docs/observability.md § Checkout & Payments separates a view from a start.
+ * This endpoint is the start: a browser only reaches it once somebody has a
+ * cart to price. The view is a render and never touches the server.
+ */
+describe("what a priced cart is counted as", () => {
+  it("counts a started checkout when a session is opened", async () => {
+    await POST(ask(CART))
+
+    expect(samplesNamed("checkout_start_total")).toStrictEqual([{ value: 1, labels: {} }])
+  })
+
+  /*
+   * A customer who changes quantity four times re-prices four times against
+   * the one session. Counting those would make the conversion rate a function
+   * of how indecisive people are.
+   */
+  it("counts nothing when the browser brought a session back", async () => {
+    find.mockResolvedValue({
+      id: "cs_existing",
+      pageId: "page_1",
+      revisionId: "rev_1",
+      latestQuoteId: "qt_0",
+      expiresAt: new Date(),
+    })
+
+    await POST(ask({ ...CART, sessionId: "cs_existing" }))
+
+    expect(samplesNamed("checkout_start_total")).toStrictEqual([])
+  })
+
+  it("counts one start across several quotes for the same cart", async () => {
+    await POST(ask(CART))
+
+    find.mockResolvedValue({
+      id: "cs_1",
+      pageId: "page_1",
+      revisionId: "rev_1",
+      latestQuoteId: "qt_1",
+      expiresAt: new Date(),
+    })
+
+    await POST(ask({ ...CART, sessionId: "cs_1" }))
+    await POST(ask({ ...CART, sessionId: "cs_1" }))
+
+    expect(samplesNamed("checkout_start_total")).toHaveLength(1)
+  })
+
+  /*
+   * An id that no longer resolves opens a fresh session, and that is a fresh
+   * start: the customer is beginning again rather than continuing.
+   */
+  it("counts a start when a stale session id opened a new one", async () => {
+    find.mockResolvedValue(null)
+
+    await POST(ask({ ...CART, sessionId: "cs_expired" }))
+
+    expect(samplesNamed("checkout_start_total")).toHaveLength(1)
+  })
+
+  it("never labels a sample with an id", async () => {
+    await POST(ask(CART))
+
+    for (const sample of metricsSink.samples()) {
+      expect(JSON.stringify(sample.labels)).not.toContain("cs_1")
+      expect(JSON.stringify(sample.labels)).not.toContain("page_1")
+    }
   })
 })

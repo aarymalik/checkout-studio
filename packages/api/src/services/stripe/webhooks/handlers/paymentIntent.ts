@@ -166,6 +166,16 @@ export async function handlePaymentSucceeded(
     metrics.increment("order_created_total")
 
     /*
+     * The same moment again, and the third counter on it, which wants saying
+     * plainly. `payment_succeeded_total` is read by a revenue panel,
+     * `order_created_total` by an orders panel, and this one is the only one
+     * comparable with `checkout_start_total` — the conversion rate is the pair
+     * of them, and a reader should not have to know that orders and completed
+     * checkouts happen to be the same thing here to divide one by the other.
+     */
+    metrics.increment("checkout_completed_total")
+
+    /*
      * From the moment we told Stripe what to charge to the moment Stripe
      * recorded it as paid. Both ends are Stripe's own clocks, which is the
      * reason for choosing them: the interval then contains the customer
@@ -292,5 +302,14 @@ export function handlePaymentRequiresAction(event: StripeEvent): Promise<void> {
 
 /** A canceled intent, which Stripe will not revive. */
 export function handlePaymentCanceled(event: StripeEvent): Promise<void> {
+  /*
+   * The one abandonment the server sees. `stage` has a single value because
+   * a cancelled intent is by definition a customer who reached the payment
+   * step — the earlier stages are a browser closing a tab, which never
+   * reaches us. docs/observability.md § Checkout & Payments says which of the
+   * funnel is server-side and which is not.
+   */
+  metrics.increment("checkout_abandoned_total", { stage: "paying" })
+
   return moveSession(event, "abandoned")
 }

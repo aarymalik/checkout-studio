@@ -29,6 +29,16 @@ export interface MetricLabels {
    * § Payment Method Domains exists to answer.
    */
   method?: string
+  /**
+   * How far into a checkout a customer got before abandoning it.
+   *
+   * `paying` is the only value the server can observe: a cancelled payment
+   * intent is by definition somebody who reached the payment step, and the
+   * earlier stages are a browser closing a tab. Bounded by this codebase, and
+   * it grows when the client-side funnel does. docs/observability.md
+   * § Checkout & Payments.
+   */
+  stage?: string
   status_code?: string
   error_code?: string
   plan?: string

@@ -807,3 +807,107 @@ describe("how long a payment took", () => {
     expect(samplesNamed("payment_duration_ms")).toStrictEqual([])
   })
 })
+
+/**
+ * The part of the funnel the server can see.
+ *
+ * docs/observability.md § Checkout & Payments has four of these and the
+ * server observes three. A view is a render and never reaches us; of the
+ * abandonment stages, only the payment step does, because a browser closing a
+ * tab earlier leaves no trace here.
+ */
+describe("the checkout funnel, as far as the server sees it", () => {
+  it("counts a completed checkout when the order wrote", async () => {
+    await run()
+
+    expect(samplesNamed("checkout_completed_total")).toStrictEqual([{ value: 1, labels: {} }])
+  })
+
+  /*
+   * The counter `checkout_start_total` is divided into. Counting a retried
+   * delivery twice would put the conversion rate above one.
+   */
+  it("counts no completion for a duplicate delivery", async () => {
+    record.mockResolvedValue({ id: "ord_1", created: false })
+
+    await run()
+
+    expect(samplesNamed("checkout_completed_total")).toStrictEqual([])
+  })
+
+  it("counts no completion when the order could not be written", async () => {
+    record.mockRejectedValue(new Error("deadlock detected"))
+
+    await expect(run()).rejects.toThrow()
+
+    expect(samplesNamed("checkout_completed_total")).toStrictEqual([])
+  })
+
+  it("counts an abandonment at the payment step when the intent is cancelled", async () => {
+    await handlePaymentCanceled({
+      ...event(),
+      type: "payment_intent.canceled",
+      payload: { id: "evt_1", data: { object: { id: "pi_1" } } },
+    })
+
+    expect(samplesNamed("checkout_abandoned_total")).toStrictEqual([
+      { value: 1, labels: { stage: "paying" } },
+    ])
+  })
+
+  /*
+   * A cancelled intent is a customer who reached the payment step whether or
+   * not we hold a session for it, and the session lookup is not what decides
+   * that. Counting only the ones we matched would undercount abandonment by
+   * exactly the sessions that went wrong.
+   */
+  it("counts the abandonment even when no session matched", async () => {
+    recordAttempt.mockResolvedValue("unknown")
+
+    await handlePaymentCanceled({
+      ...event(),
+      type: "payment_intent.canceled",
+      payload: { id: "evt_1", data: { object: { id: "pi_1" } } },
+    })
+
+    expect(samplesNamed("checkout_abandoned_total")).toHaveLength(1)
+  })
+
+  /*
+   * `moveSession` throws on an event naming no intent, and the customer still
+   * abandoned the checkout. Counting afterwards would lose exactly the
+   * deliveries that are malformed, which is a population worth seeing.
+   */
+  it("counts the abandonment whose event names no payment, then still refuses it", async () => {
+    const malformed = {
+      ...event(),
+      type: "payment_intent.canceled",
+      payload: { id: "evt_1", data: { object: {} } },
+    }
+
+    await expect(handlePaymentCanceled(malformed)).rejects.toThrow("names no payment intent")
+
+    expect(samplesNamed("checkout_abandoned_total")).toStrictEqual([
+      { value: 1, labels: { stage: "paying" } },
+    ])
+  })
+
+  it("counts no abandonment when a payment merely failed", async () => {
+    await handlePaymentFailed({
+      ...event(),
+      type: "payment_intent.payment_failed",
+      payload: {
+        id: "evt_1",
+        data: { object: { id: "pi_1", last_payment_error: { code: "card_declined" } } },
+      },
+    })
+
+    expect(samplesNamed("checkout_abandoned_total")).toStrictEqual([])
+  })
+
+  it("counts no abandonment when a payment succeeded", async () => {
+    await run()
+
+    expect(samplesNamed("checkout_abandoned_total")).toStrictEqual([])
+  })
+})
