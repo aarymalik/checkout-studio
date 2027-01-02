@@ -528,6 +528,22 @@ It sits behind the same guard as the order counter, so a retried delivery does n
 
 The reader that turns Stripe's seconds into an instant is shared with `webhook_lag_ms`, deliberately: one metric starts at an event's stamp and the other ends at the same one, so a guard written twice is a guard that can come to differ.
 
+**As built — the funnel, and the half of it the server cannot see.**
+
+Three of the four funnel counters are emitted. `checkout_view_total` is not, and that is a decision rather than an omission.
+
+`checkout_start_total` fires when the quote endpoint opens a session. That endpoint is the start: a browser only reaches it once somebody has a cart to price. It fires on the session being created and not on every quote — a customer who changes quantity four times re-prices four times against the one session, and counting those would make the conversion rate a function of how indecisive people are. A session id that no longer resolves opens a fresh session and counts as a fresh start, because the customer is beginning again rather than continuing.
+
+`checkout_completed_total` fires with the order write, behind the same guard. It is the third counter on that one moment, which wants saying plainly: `payment_succeeded_total` is read by a revenue panel, `order_created_total` by an orders panel, and this one is the only one comparable with `checkout_start_total`. The conversion rate is that pair, and a reader should not have to know that orders and completed checkouts happen to be the same thing here in order to divide one by the other.
+
+`checkout_abandoned_total{stage}` fires on a cancelled payment intent, with `stage: "paying"` — its only value. A cancelled intent is by definition a customer who reached the payment step. It is counted before the session is moved, for the reason the failure counter is: the session lookup can find nothing, and the move can throw on an event naming no intent, and neither makes the abandonment un-happen.
+
+### What a view would cost
+
+`checkout_view_total` is a render, and a render never reaches the server. Counting it means emitting from the browser, and `metricsSink` has no exporter — so the sample would sit in a bounded queue that nothing drains, which is where the editor's command metrics already are. The same is true of the earlier abandonment stages: a browser closing a tab before it prices anything leaves no trace here at all.
+
+So the view counter and the stages above `paying` wait for the transport, with the rest of the client-side telemetry. Recording that here is the point: a funnel missing its first step reads as a measurement bug, and this one is a deliberate gap with a named cause.
+
 ### Publishing
 
 ```
