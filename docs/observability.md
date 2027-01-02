@@ -495,6 +495,25 @@ A method Stripe did not describe is `unknown` rather than absent, because a run 
 
 `method` is one label serving two metrics: an HTTP verb on `api_request_total` and a payment method here. That is what the tables above already name it in both places, and a label's meaning is per metric in any store that would read it.
 
+**As built — the order, and the two ways it fails to exist.**
+
+`order_created_total` fires with `payment_succeeded_total`, on the same guard, and is the same event without the labels. Both are specified above because two dashboards read them — revenue by currency and method, and a plain count of orders — and a panel asking how many orders there were should not have to know what labels the revenue metric carries.
+
+What they are not is a pair to difference. Neither counts a payment whose order failed to write, because both sit behind the guard that stops a retried delivery counting twice. The gap they look like they would measure is measured directly instead.
+
+`order_creation_failed_total{error_code}` is that measurement, and it counts both ways a successful payment fails to become an order:
+
+- `ORDER_CREATION_FAILED` — the payment verified and the write would not land. [error-handling.md](./error-handling.md) § Order Creation Failure calls this "the worst case in the system".
+- `PAYMENT_AMOUNT_MISMATCH` — the payment could not be verified against the quote this server froze.
+
+One counter with two codes, because the outcome for the customer is identical — money taken, no order — and the cause is what differs. § Alerting puts a separate P1 on each, and each reads one label value, which is the same shape the failed-payment counter uses.
+
+The difference that matters in the code is recoverability. A mismatch is two records of ours disagreeing and is `fatal`: they will disagree the same way for ever, and retrying only repeats the alert. A write that did not land is `retryable`, because the next attempt is very likely to succeed, and the retry worker acts on exactly that. Both stay `critical` while they stand, since a customer has paid and has no order either way.
+
+The write is wrapped only to be classified and re-raised. `dispatch` still marks the delivery failed and the retry worker still comes back for it, which is the specified response. What the wrapper adds is a code: a raw database error carries nothing an alert can key on, and this is a P1 that pages for a single occurrence.
+
+A payment that is not ours counts as neither. It is a merchant taking money through their own integration, and counting those would put every one of them into a P1 alert.
+
 ### Publishing
 
 ```
