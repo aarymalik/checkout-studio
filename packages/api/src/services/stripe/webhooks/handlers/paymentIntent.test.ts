@@ -606,3 +606,118 @@ describe("what a successful payment is counted as", () => {
     }
   })
 })
+
+/**
+ * The worst case in the system.
+ *
+ * docs/error-handling.md § Order Creation Failure: "the customer was charged,
+ * but our order write failed". docs/observability.md § Alerting pages on-call
+ * for a single one of these rather than on a rate, so the counter firing at
+ * all is the alert — which makes "does it fire" the whole of what matters
+ * here.
+ */
+describe("a payment that did not become an order", () => {
+  it("counts the order that did write", async () => {
+    await run()
+
+    expect(samplesNamed("order_created_total")).toStrictEqual([{ value: 1, labels: {} }])
+  })
+
+  it("counts no order for a duplicate delivery", async () => {
+    record.mockResolvedValue({ id: "ord_1", created: false })
+
+    await run()
+
+    expect(samplesNamed("order_created_total")).toStrictEqual([])
+  })
+
+  /*
+   * Caught to be classified and re-raised. The delivery is still marked
+   * failed and the retry worker still comes back for it, which is the response
+   * the spec sets out — the wrapper only adds a code an alert can key on,
+   * since a raw database error carries none.
+   */
+  it("counts a write that would not land, and raises it as a retryable failure", async () => {
+    record.mockRejectedValue(new Error("deadlock detected"))
+
+    await expect(run()).rejects.toMatchObject({
+      code: "ORDER_CREATION_FAILED",
+      severity: "critical",
+      recoverability: "retryable",
+    })
+
+    expect(samplesNamed("order_creation_failed_total")).toStrictEqual([
+      { value: 1, labels: { error_code: "ORDER_CREATION_FAILED" } },
+    ])
+  })
+
+  it("keeps what the database said, for whoever reads the log", async () => {
+    record.mockRejectedValue(new Error("deadlock detected"))
+
+    await expect(run()).rejects.toThrow("deadlock detected")
+  })
+
+  it("does not throw over a rejection that was never an Error", async () => {
+    record.mockRejectedValue("connection reset")
+
+    await expect(run()).rejects.toMatchObject({ code: "ORDER_CREATION_FAILED" })
+    expect(samplesNamed("order_creation_failed_total")).toHaveLength(1)
+  })
+
+  it("counts no order when the write failed", async () => {
+    record.mockRejectedValue(new Error("deadlock detected"))
+
+    await expect(run()).rejects.toThrow()
+
+    expect(samplesNamed("order_created_total")).toStrictEqual([])
+    expect(samplesNamed("payment_succeeded_total")).toStrictEqual([])
+  })
+
+  /*
+   * The same outcome for the customer — money taken, no order — and a
+   * different cause, so the same counter with a different code. The mismatch
+   * stays fatal: two records of ours disagreeing will disagree the same way
+   * for ever, and retrying it would only repeat the alert.
+   */
+  it("counts a payment that could not be verified, under its own code", async () => {
+    answers({ ...INTENT, amount_received: 1 })
+
+    await expect(run()).rejects.toMatchObject({
+      code: "PAYMENT_AMOUNT_MISMATCH",
+      recoverability: "fatal",
+    })
+
+    expect(samplesNamed("order_creation_failed_total")).toStrictEqual([
+      { value: 1, labels: { error_code: "PAYMENT_AMOUNT_MISMATCH" } },
+    ])
+  })
+
+  it("counts nothing failed when the order wrote", async () => {
+    await run()
+
+    expect(samplesNamed("order_creation_failed_total")).toStrictEqual([])
+  })
+
+  /*
+   * Not ours, so there is nothing to fail. Counting it would put every
+   * payment a merchant takes through their own integration into a P1 alert.
+   */
+  it("counts nothing for a payment that is not ours", async () => {
+    findByIntent.mockResolvedValue(null)
+
+    await run()
+
+    expect(samplesNamed("order_creation_failed_total")).toStrictEqual([])
+    expect(samplesNamed("order_created_total")).toStrictEqual([])
+  })
+
+  it("never labels a sample with an id", async () => {
+    record.mockRejectedValue(new Error("deadlock detected"))
+
+    await expect(run()).rejects.toThrow()
+
+    for (const sample of metricsSink.samples()) {
+      expect(JSON.stringify(sample.labels)).not.toContain("pi_1")
+    }
+  })
+})

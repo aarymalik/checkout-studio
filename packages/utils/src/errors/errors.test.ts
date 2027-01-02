@@ -96,6 +96,35 @@ describe("the catalog", () => {
     expect(error.details?.[0]?.message).toContain("10 of 10")
   })
 
+  /*
+   * docs/error-handling.md § Order Creation Failure and § Decline Mapping give
+   * these two the same sentence for the customer and opposite instructions for
+   * us. The recoverability is the whole difference, and the retry worker acts
+   * on it: a write that did not land is very likely to land next time, while
+   * two records of ours disagreeing will disagree the same way for ever.
+   */
+  it("separates a payment that cannot be recorded from one that was not written", () => {
+    const mismatch = Errors.payment.mismatch("pi_1", "amount", "paid 1, quoted 2")
+    const unwritten = Errors.payment.orderCreationFailed("pi_1", "deadlock detected")
+
+    expect(mismatch.recoverability).toBe("fatal")
+    expect(unwritten.recoverability).toBe("retryable")
+
+    // Both are a customer who paid and has no order, so neither is less than
+    // critical while it stands.
+    expect(mismatch.severity).toBe("critical")
+    expect(unwritten.severity).toBe("critical")
+  })
+
+  it("keeps the cause on an order that could not be written, and out of the copy", () => {
+    const error = Errors.payment.orderCreationFailed("pi_1", "deadlock detected")
+
+    expect(error.message).toContain("deadlock detected")
+    expect(error.message).toContain("pi_1")
+    expect(error.userMessage).not.toContain("deadlock")
+    expect(error.userMessage).not.toContain("pi_1")
+  })
+
   it("gives every catalog entry both messages", () => {
     const samples: AppError[] = [
       Errors.validation.invalidInput([]),
@@ -110,6 +139,9 @@ describe("the catalog", () => {
       Errors.infrastructure.network("x"),
       Errors.infrastructure.timeout("x", 1),
       Errors.infrastructure.storage("x"),
+      Errors.payment.mismatch("pi_1", "amount", "x"),
+      Errors.payment.orderCreationFailed("pi_1", "x"),
+      Errors.payment.refundRefused(500, "x"),
     ]
 
     for (const error of samples) {

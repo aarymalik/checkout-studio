@@ -94,23 +94,50 @@ export async function handlePaymentSucceeded(
   })
 
   if (!checked.ok) {
+    /*
+     * Counted here as well as raised. The money arrived and no order will
+     * come out of it, which is the same outcome for the customer as a write
+     * that would not land — so both are this counter, told apart by the code.
+     * docs/observability.md § Alerting puts a P1 on each of them separately.
+     */
+    metrics.increment("order_creation_failed_total", { error_code: "PAYMENT_AMOUNT_MISMATCH" })
+
     throw Errors.payment.mismatch(intentId, checked.reason, checked.detail)
   }
 
-  const recorded = await orderRepository.record({
-    checkoutSessionId: session.id,
-    pageId: session.pageId,
-    revisionId: session.revisionId,
-    stripeAccountId: event.account,
-    stripePaymentIntentId: intentId,
-    currency: checked.cart.currency,
-    subtotal: checked.cart.subtotal,
-    discount: checked.cart.discount,
-    tax: checked.cart.tax,
-    shipping: checked.cart.shipping,
-    total: checked.cart.total,
-    items: checked.cart.lineItems,
-  })
+  /*
+   * The worst case in the system, per docs/error-handling.md § Order Creation
+   * Failure: the customer was charged and our write failed. Caught only to be
+   * classified and re-raised — `dispatch` still marks the delivery failed and
+   * the retry worker still comes back for it, which is the specified response.
+   * What the wrapper adds is a code: a raw database error carries nothing an
+   * alert can key on, and this is a P1 that pages for a single occurrence.
+   */
+  let recorded: Awaited<ReturnType<typeof orderRepository.record>>
+
+  try {
+    recorded = await orderRepository.record({
+      checkoutSessionId: session.id,
+      pageId: session.pageId,
+      revisionId: session.revisionId,
+      stripeAccountId: event.account,
+      stripePaymentIntentId: intentId,
+      currency: checked.cart.currency,
+      subtotal: checked.cart.subtotal,
+      discount: checked.cart.discount,
+      tax: checked.cart.tax,
+      shipping: checked.cart.shipping,
+      total: checked.cart.total,
+      items: checked.cart.lineItems,
+    })
+  } catch (error) {
+    metrics.increment("order_creation_failed_total", { error_code: "ORDER_CREATION_FAILED" })
+
+    throw Errors.payment.orderCreationFailed(
+      intentId,
+      error instanceof Error ? error.message : String(error),
+    )
+  }
 
   /*
    * Counted once per payment, not once per delivery. Stripe retries, and
@@ -124,6 +151,19 @@ export async function handlePaymentSucceeded(
       currency: retrieved.value.currency.toLowerCase(),
       method: retrieved.value.method,
     })
+
+    /*
+     * The same event as the line above, without the labels. Both are in
+     * docs/observability.md § Checkout & Payments because two dashboards read
+     * them — revenue by currency and method, and a plain count of orders — and
+     * a panel asking how many orders there were should not have to know what
+     * labels the revenue metric carries.
+     *
+     * What it is not is a second measurement to difference against the first.
+     * Neither counts a payment whose order failed to write; that is
+     * `order_creation_failed_total`, which is the signal the P1 rule reads.
+     */
+    metrics.increment("order_created_total")
   }
 
   /*
