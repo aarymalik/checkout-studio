@@ -113,6 +113,20 @@ export async function handlePaymentSucceeded(
   })
 
   /*
+   * Counted once per payment, not once per delivery. Stripe retries, and
+   * `record` answers a duplicate with the order that already exists — so
+   * counting every time through would make a merchant who had one delivery
+   * retried look like one who took two payments, in the number an executive
+   * dashboard reads as revenue.
+   */
+  if (recorded.created) {
+    metrics.increment("payment_succeeded_total", {
+      currency: retrieved.value.currency.toLowerCase(),
+      method: retrieved.value.method,
+    })
+  }
+
+  /*
    * `created` is what a confirmation email will hang off when there is one
    * to send. Said out loud now because the distinction is the whole point of
    * the constraint, and a second delivery reading as a fresh order in the

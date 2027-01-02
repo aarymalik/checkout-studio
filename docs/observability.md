@@ -481,6 +481,20 @@ A failure Stripe did not describe is `errored` with the code `unknown`, which is
 
 The counter is incremented before the session is moved. `moveSession` returns early for a payment that is not ours and for a session already decided, and throws on an event naming no intent — and none of those makes the failure un-happen. A counter after them would go quiet exactly when something was wrong with the sessions, which is when the P1 rule most needs to fire.
 
+**As built — the payments that worked.**
+
+`payment_intent_total{currency}` is emitted when Stripe accepts a creation, and not when it refuses one. It is the denominator the P1 rule on payment failures is a percentage of, and a creation that produced nothing anybody could attempt to pay would dilute that rate with attempts which never reached a card — in the direction that makes a threshold look safe.
+
+`payment_succeeded_total{currency, method}` is emitted once per payment, not once per delivery. Stripe retries, and the unique constraint on `stripePaymentIntentId` answers a duplicate with the order that already exists, so counting every time through would make a merchant whose delivery was retried look like one who took two payments — in the number the executive dashboard reads as revenue.
+
+Both label the currency in lower case whatever arrived. One currency written two ways is two series in the store, and a dashboard summing revenue would show part of it.
+
+`method` distinguishes a wallet from a typed-in card. A wallet pays with a card, so Stripe reports `type: "card"` and names the wallet underneath it — reporting the type alone would make Apple Pay and a keyed card number the same number, and whether wallets are being used is the question § Payment Method Domains exists to answer. It comes from `retrieveIntent`, which now asks for `expand[]=payment_method` so the method arrives with the retrieval that § Order Creation already requires rather than costing a second round trip on the path that turns a payment into an order.
+
+A method Stripe did not describe is `unknown` rather than absent, because a run of them means the expansion stopped working and no other signal would show that.
+
+`method` is one label serving two metrics: an HTTP verb on `api_request_total` and a payment method here. That is what the tables above already name it in both places, and a label's meaning is per metric in any store that would read it.
+
 ### Publishing
 
 ```

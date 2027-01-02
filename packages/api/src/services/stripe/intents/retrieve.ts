@@ -41,6 +41,7 @@ interface IntentResponse {
   amount_received?: unknown
   currency?: unknown
   metadata?: unknown
+  payment_method?: unknown
 }
 
 export interface RetrievedIntent {
@@ -59,6 +60,15 @@ export interface RetrievedIntent {
   currency: string
   /** `pageId`, `revisionId` and `quoteId`, when the intent carries them. */
   metadata: Readonly<Record<string, string>>
+  /**
+   * How they paid: `card`, `apple_pay`, `link`, and the rest.
+   *
+   * The `method` label on `payment_succeeded_total`. `unknown` rather than
+   * null when Stripe did not say, because this is a metric label and the
+   * absence is itself a value worth seeing — a run of them means the expansion
+   * below stopped working, which no other signal would show.
+   */
+  method: string
 }
 
 function text(value: unknown): string | null {
@@ -74,6 +84,33 @@ function text(value: unknown): string | null {
  */
 function minorUnits(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null
+}
+
+/**
+ * How the customer actually paid.
+ *
+ * A wallet pays with a card, so Stripe reports `type: "card"` and names the
+ * wallet underneath it. Reporting the type alone would make Apple Pay and a
+ * typed-in card number the same number — and whether wallets are being used is
+ * the question § Payment Method Domains exists to answer, so it is the one
+ * thing this label has to distinguish.
+ */
+function methodOf(value: unknown): string {
+  if (typeof value !== "object" || value === null) return "unknown"
+
+  const method = value as Record<string, unknown>
+  const type = text(method["type"])
+
+  if (type === null) return "unknown"
+  if (type !== "card") return type
+
+  const card = method["card"]
+  if (typeof card !== "object" || card === null) return type
+
+  const wallet = (card as Record<string, unknown>)["wallet"]
+  if (typeof wallet !== "object" || wallet === null) return type
+
+  return text((wallet as Record<string, unknown>)["type"]) ?? type
 }
 
 /** Only the string pairs. Stripe's metadata is strings, and anything else is not ours. */
@@ -95,7 +132,13 @@ export async function retrieveIntent(
   const result = await stripeCall<IntentResponse>("stripe.intent.retrieve", {
     // Escaped rather than pasted into a path. The id arrives from a webhook,
     // and a webhook is something anybody can attempt to send.
-    url: `${INTENTS_URL}/${encodeURIComponent(intentId)}`,
+    /*
+     * `payment_method` expanded, so the response carries the object rather
+     * than its id. Without it the method is one more round trip, on the path
+     * that turns a payment into an order — and the expansion costs nothing,
+     * since Stripe assembles it either way.
+     */
+    url: `${INTENTS_URL}/${encodeURIComponent(intentId)}?expand[]=payment_method`,
     method: "GET",
     secretKey,
     account,
@@ -124,6 +167,13 @@ export async function retrieveIntent(
 
   return {
     ok: true,
-    value: { id, status, amountReceived, currency, metadata: metadata(result.value.metadata) },
+    value: {
+      id,
+      status,
+      amountReceived,
+      currency,
+      metadata: metadata(result.value.metadata),
+      method: methodOf(result.value.payment_method),
+    },
   }
 }

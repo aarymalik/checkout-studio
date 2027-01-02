@@ -1,7 +1,21 @@
 import type { Quote } from "@checkout-studio/types"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { metricsSink } from "@checkout-studio/observability"
+import type { MetricLabels } from "@checkout-studio/observability"
+
 import { createIntent } from "./create"
+
+/**
+ * The real metrics client and sink. The label set is enforced by the client's
+ * own types, so a mock would leave these passing against labels it rejects.
+ */
+function samplesNamed(name: string): { value: number; labels: MetricLabels }[] {
+  return metricsSink
+    .samples()
+    .filter((sample) => sample.name === name)
+    .map((sample) => ({ value: sample.value, labels: sample.labels }))
+}
 
 /**
  * The intent a customer pays against.
@@ -63,6 +77,7 @@ beforeEach(() => {
   fetchMock.mockReset()
   vi.stubGlobal("fetch", fetchMock)
   answers({ id: "pi_1", client_secret: "pi_1_secret_abc", status: "requires_payment_method" })
+  metricsSink.clear()
 })
 
 afterEach(() => {
@@ -191,5 +206,60 @@ describe("what comes back", () => {
     answers({ error: { code: "account_invalid", message: "No such account." } }, 403)
 
     expect(await createIntent(INPUT, KEY)).toMatchObject({ ok: false, code: "account_invalid" })
+  })
+})
+
+/**
+ * The denominator.
+ *
+ * The P1 rule on payment failures is a percentage, and this is what it is a
+ * percentage of. Counting the wrong thing here moves a threshold somebody
+ * gets woken by.
+ */
+describe("what an intent is counted as", () => {
+  it("counts the intent, by the currency it is denominated in", async () => {
+    await createIntent(INPUT, KEY)
+
+    expect(samplesNamed("payment_intent_total")).toStrictEqual([
+      { value: 1, labels: { currency: "gbp" } },
+    ])
+  })
+
+  it("counts the currency in lower case, as Stripe writes it", async () => {
+    await createIntent({ ...INPUT, quote: { ...QUOTE, currency: "USD" } }, KEY)
+
+    expect(samplesNamed("payment_intent_total")[0]?.labels.currency).toBe("usd")
+  })
+
+  /*
+   * A creation Stripe would not accept produced nothing anybody could attempt
+   * to pay. Counting it would dilute the failure rate with attempts that never
+   * reached a card, which moves the threshold in the safe-looking direction.
+   */
+  it("counts nothing when Stripe refused the creation", async () => {
+    answers({ error: { message: "No such account" } }, 404)
+
+    const outcome = await createIntent(INPUT, KEY)
+
+    expect(outcome.ok).toBe(false)
+    expect(samplesNamed("payment_intent_total")).toStrictEqual([])
+  })
+
+  it("counts nothing when Stripe answered with no intent to pay against", async () => {
+    answers({ id: "pi_1" })
+
+    const outcome = await createIntent(INPUT, KEY)
+
+    expect(outcome.ok).toBe(false)
+    expect(samplesNamed("payment_intent_total")).toStrictEqual([])
+  })
+
+  it("never labels a sample with an id", async () => {
+    await createIntent(INPUT, KEY)
+
+    for (const sample of metricsSink.samples()) {
+      expect(JSON.stringify(sample.labels)).not.toContain("page_1")
+      expect(JSON.stringify(sample.labels)).not.toContain("acct_merchant")
+    }
   })
 })

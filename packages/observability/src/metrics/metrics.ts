@@ -16,6 +16,18 @@ export interface MetricLabels {
   surface?: string
   /** Templated: /projects/[id], never /projects/proj_abc123. */
   route?: string
+  /**
+   * What a metric means by "method", which depends on the metric.
+   *
+   * An HTTP verb on `api_request_total` and how a customer paid — `card`,
+   * `apple_pay`, `link` — on `payment_succeeded_total`. One field because
+   * docs/observability.md names the label `method` in both of its tables, and
+   * because a label's meaning is per metric in any store that would read it.
+   *
+   * On the payment side a wallet is distinguished from a typed-in card number
+   * on purpose: whether wallets are being used is the question
+   * § Payment Method Domains exists to answer.
+   */
   method?: string
   status_code?: string
   error_code?: string
@@ -55,6 +67,14 @@ export interface MetricLabels {
    * § Checkout & Payments.
    */
   decline_code?: string
+  /**
+   * An ISO 4217 code, lower case as Stripe writes it.
+   *
+   * Bounded by the currencies Stripe settles in, and by what merchants
+   * actually charge in, which is far fewer. docs/observability.md
+   * § Checkout & Payments.
+   */
+  currency?: string
 }
 
 export interface MetricSample {

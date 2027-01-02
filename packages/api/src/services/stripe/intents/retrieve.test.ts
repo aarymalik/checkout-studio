@@ -22,6 +22,8 @@ const INTENT = {
   amount_received: 10_000,
   currency: "gbp",
   metadata: { pageId: "page_1", revisionId: "rev_1", quoteId: "qt_1" },
+  // Expanded, so the response carries the object rather than its id.
+  payment_method: { id: "pm_1", object: "payment_method", type: "card", card: { brand: "visa" } },
 }
 
 const fetchMock = vi.fn()
@@ -57,7 +59,9 @@ describe("asking Stripe about an intent", () => {
   it("asks about that intent", async () => {
     await retrieveIntent("pi_1", ACCOUNT, KEY)
 
-    expect(sent().url).toBe("https://api.stripe.com/v1/payment_intents/pi_1")
+    expect(sent().url).toBe(
+      "https://api.stripe.com/v1/payment_intents/pi_1?expand[]=payment_method",
+    )
   })
 
   it("escapes an id rather than pasting it into a path", async () => {
@@ -65,7 +69,9 @@ describe("asking Stripe about an intent", () => {
     // attempt to send.
     await retrieveIntent("pi/../../tokens", ACCOUNT, KEY)
 
-    expect(sent().url).toBe("https://api.stripe.com/v1/payment_intents/pi%2F..%2F..%2Ftokens")
+    expect(sent().url).toBe(
+      "https://api.stripe.com/v1/payment_intents/pi%2F..%2F..%2Ftokens?expand[]=payment_method",
+    )
   })
 
   it("asks on the merchant's account", async () => {
@@ -93,6 +99,7 @@ describe("what comes back", () => {
         amountReceived: 10_000,
         currency: "gbp",
         metadata: { pageId: "page_1", revisionId: "rev_1", quoteId: "qt_1" },
+        method: "card",
       },
     })
   })
@@ -202,5 +209,71 @@ describe("a refusal from Stripe", () => {
       code: "resource_missing",
       message: "No such payment_intent",
     })
+  })
+})
+
+/**
+ * How the customer actually paid.
+ *
+ * The `method` label on `payment_succeeded_total`. A wallet pays with a card,
+ * so Stripe reports `type: "card"` and names the wallet underneath — reporting
+ * the type alone would make Apple Pay and a typed-in card number the same
+ * number, and whether wallets are being used is the question
+ * § Payment Method Domains exists to answer.
+ */
+describe("how they paid", () => {
+  async function methodOf(method: unknown): Promise<string | undefined> {
+    answers({ ...INTENT, payment_method: method })
+
+    const outcome = await retrieveIntent("pi_1", ACCOUNT, KEY)
+
+    return outcome.ok ? outcome.value.method : undefined
+  }
+
+  it("is the type for a plain card", async () => {
+    expect(await methodOf({ type: "card", card: { brand: "visa" } })).toBe("card")
+  })
+
+  it("is the wallet when a card was presented through one", async () => {
+    expect(
+      await methodOf({ type: "card", card: { brand: "visa", wallet: { type: "apple_pay" } } }),
+    ).toBe("apple_pay")
+  })
+
+  it("tells Google Pay from Apple Pay", async () => {
+    expect(await methodOf({ type: "card", card: { wallet: { type: "google_pay" } } })).toBe(
+      "google_pay",
+    )
+  })
+
+  it("is the type for a method that is not a card at all", async () => {
+    expect(await methodOf({ type: "link" })).toBe("link")
+  })
+
+  /*
+   * `unknown` rather than null, because this is a metric label and the absence
+   * is itself a value worth seeing: a run of them means the expansion stopped
+   * working, which no other signal would show.
+   */
+  it("is unknown when Stripe sent no method at all", async () => {
+    expect(await methodOf(undefined)).toBe("unknown")
+  })
+
+  it("is unknown when the method was not expanded", async () => {
+    expect(await methodOf("pm_1")).toBe("unknown")
+  })
+
+  it("is unknown when the method names no type", async () => {
+    expect(await methodOf({ id: "pm_1" })).toBe("unknown")
+  })
+
+  it("falls back to the card when the wallet says nothing usable", async () => {
+    expect(await methodOf({ type: "card", card: { wallet: {} } })).toBe("card")
+    expect(await methodOf({ type: "card", card: { wallet: null } })).toBe("card")
+    expect(await methodOf({ type: "card", card: { wallet: { type: "" } } })).toBe("card")
+  })
+
+  it("does not throw on a card that is not an object", async () => {
+    expect(await methodOf({ type: "card", card: "visa" })).toBe("card")
   })
 })
