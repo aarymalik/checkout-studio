@@ -51,6 +51,7 @@ const INTENT: RetrievedIntent = {
   amountReceived: 10_000,
   currency: "gbp",
   metadata: { pageId: "page_1", revisionId: "rev_1", quoteId: "qt_1" },
+  method: "card",
 }
 
 function intent(overrides: Partial<RetrievedIntent> = {}): RetrievedIntent {

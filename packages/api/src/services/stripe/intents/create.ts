@@ -1,3 +1,4 @@
+import { metrics } from "@checkout-studio/observability"
 import type { Quote } from "@checkout-studio/types"
 
 import { stripeCall, type StripeOutcome } from "../client"
@@ -112,6 +113,15 @@ export async function createIntent(
       message: "Stripe did not return an intent that can be paid.",
     }
   }
+
+  /*
+   * Counted on a created intent and not on a refused one. This is the
+   * denominator the P1 rule on payment failures is a percentage of, and a
+   * creation Stripe would not accept produced nothing anybody could attempt to
+   * pay — counting it would dilute the rate with attempts that never reached a
+   * card. A Stripe outage at this step is already the refusal's own business.
+   */
+  metrics.increment("payment_intent_total", { currency: input.quote.currency.toLowerCase() })
 
   return {
     ok: true,

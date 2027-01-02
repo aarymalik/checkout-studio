@@ -56,6 +56,8 @@ const INTENT = {
   amount_received: 10_000,
   currency: "gbp",
   metadata: { pageId: "page_1", revisionId: "rev_1", quoteId: "qt_1" },
+  // Expanded by the retrieval, which is where `method` comes from.
+  payment_method: { id: "pm_1", object: "payment_method", type: "card" },
 }
 
 const { findByIntent, recordAttempt, record, info } = vi.hoisted(() => ({
@@ -523,5 +525,84 @@ describe("what a failed payment is counted as", () => {
     await run()
 
     expect(samplesNamed("payment_failed_total")).toStrictEqual([])
+  })
+})
+
+/**
+ * What an executive dashboard reads as revenue.
+ *
+ * Counted once per payment rather than once per delivery. Stripe retries, and
+ * the unique constraint answers a duplicate with the order that already
+ * exists — so a merchant who had one delivery retried must not look like one
+ * who took two payments.
+ */
+describe("what a successful payment is counted as", () => {
+  it("counts the payment, by currency and how they paid", async () => {
+    await run()
+
+    expect(samplesNamed("payment_succeeded_total")).toStrictEqual([
+      { value: 1, labels: { currency: "gbp", method: "card" } },
+    ])
+  })
+
+  /*
+   * A contract about the label, not about Stripe. One currency arriving
+   * written two ways would become two series in the metrics store, and a
+   * dashboard adding up revenue would quietly show half of it.
+   */
+  it("labels the currency in lower case whatever Stripe sent", async () => {
+    answers({ ...INTENT, currency: "GBP" })
+
+    await run()
+
+    expect(samplesNamed("payment_succeeded_total")[0]?.labels.currency).toBe("gbp")
+  })
+
+  it("counts a wallet as the wallet, not as a card", async () => {
+    answers({
+      ...INTENT,
+      payment_method: { type: "card", card: { wallet: { type: "apple_pay" } } },
+    })
+
+    await run()
+
+    expect(samplesNamed("payment_succeeded_total")[0]?.labels.method).toBe("apple_pay")
+  })
+
+  /*
+   * The whole reason the constraint exists, in the one number where double
+   * counting would look like money.
+   */
+  it("counts nothing a second time when the delivery is a duplicate", async () => {
+    record.mockResolvedValue({ id: "ord_1", created: false })
+
+    await run()
+
+    expect(samplesNamed("payment_succeeded_total")).toStrictEqual([])
+  })
+
+  it("counts nothing when the payment could not be verified", async () => {
+    answers({ ...INTENT, amount_received: 1 })
+
+    await expect(run()).rejects.toThrow()
+
+    expect(samplesNamed("payment_succeeded_total")).toStrictEqual([])
+  })
+
+  it("counts nothing when the payment is not ours", async () => {
+    findByIntent.mockResolvedValue(null)
+
+    await run()
+
+    expect(samplesNamed("payment_succeeded_total")).toStrictEqual([])
+  })
+
+  it("never labels a sample with an id", async () => {
+    await run()
+
+    for (const sample of metricsSink.samples()) {
+      expect(JSON.stringify(sample.labels)).not.toContain("pi_1")
+      expect(JSON.stringify(sample.labels)).not.toContain("ord_1")
+    }
   })
 })
