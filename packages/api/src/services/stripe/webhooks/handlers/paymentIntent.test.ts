@@ -56,6 +56,8 @@ const INTENT = {
   amount_received: 10_000,
   currency: "gbp",
   metadata: { pageId: "page_1", revisionId: "rev_1", quoteId: "qt_1" },
+  /** 2026-06-15T11:58:30Z — ninety seconds before the event says it was paid. */
+  created: 1_781_524_710,
   // Expanded by the retrieval, which is where `method` comes from.
   payment_method: { id: "pm_1", object: "payment_method", type: "card" },
 }
@@ -719,5 +721,89 @@ describe("a payment that did not become an order", () => {
     for (const sample of metricsSink.samples()) {
       expect(JSON.stringify(sample.labels)).not.toContain("pi_1")
     }
+  })
+})
+
+/**
+ * How long the payment took.
+ *
+ * From the moment we told Stripe what to charge to the moment Stripe recorded
+ * it as paid — both Stripe's own clocks, so the interval holds the customer
+ * reaching for a card, the issuer and any bank challenge, and holds none of
+ * our delivery or processing latency. That is `webhook_lag_ms`, and folding
+ * the two together would leave neither able to answer what it is for.
+ */
+describe("how long a payment took", () => {
+  it("measures from the intent to the event that says it was paid", async () => {
+    await run()
+
+    expect(samplesNamed("payment_duration_ms")).toStrictEqual([{ value: 90_000, labels: {} }])
+  })
+
+  /*
+   * Our own clock is deliberately not either end. A delivery retried for an
+   * hour would otherwise report an hour-long payment, and the retry backlog is
+   * already measured where it belongs.
+   */
+  it("is unchanged by how late the delivery was handled", async () => {
+    await handlePaymentSucceeded(event(), {
+      secretKey: KEY,
+      now: new Date("2026-06-15T18:00:00.000Z"),
+    })
+
+    expect(samplesNamed("payment_duration_ms")[0]?.value).toBe(90_000)
+  })
+
+  it("records nothing when Stripe did not say when the intent was made", async () => {
+    answers({ ...INTENT, created: undefined })
+
+    await run()
+
+    expect(samplesNamed("payment_duration_ms")).toStrictEqual([])
+    // The order is still recorded: a measurement is not worth refusing one.
+    expect(samplesNamed("order_created_total")).toHaveLength(1)
+  })
+
+  it("records nothing when the event carries no stamp", async () => {
+    await handlePaymentSucceeded(event({ createdAt: null }), { secretKey: KEY, now: NOW })
+
+    expect(samplesNamed("payment_duration_ms")).toStrictEqual([])
+    expect(samplesNamed("order_created_total")).toHaveLength(1)
+  })
+
+  /*
+   * A negative duration is not a fast payment. It means two Stripe clocks
+   * disagreed, and a histogram has nowhere sensible to put it.
+   */
+  it("records nothing when the two stamps run backwards", async () => {
+    answers({ ...INTENT, created: 1_781_524_900 })
+
+    await run()
+
+    expect(samplesNamed("payment_duration_ms")).toStrictEqual([])
+  })
+
+  it("records a payment that took no measurable time at all", async () => {
+    answers({ ...INTENT, created: 1_781_524_800 })
+
+    await run()
+
+    expect(samplesNamed("payment_duration_ms")).toStrictEqual([{ value: 0, labels: {} }])
+  })
+
+  it("records nothing for a duplicate delivery", async () => {
+    record.mockResolvedValue({ id: "ord_1", created: false })
+
+    await run()
+
+    expect(samplesNamed("payment_duration_ms")).toStrictEqual([])
+  })
+
+  it("records nothing when the order could not be written", async () => {
+    record.mockRejectedValue(new Error("deadlock detected"))
+
+    await expect(run()).rejects.toThrow()
+
+    expect(samplesNamed("payment_duration_ms")).toStrictEqual([])
   })
 })

@@ -51,6 +51,7 @@ const INTENT: RetrievedIntent = {
   amountReceived: 10_000,
   currency: "gbp",
   metadata: { pageId: "page_1", revisionId: "rev_1", quoteId: "qt_1" },
+  createdAt: new Date("2026-06-15T11:58:30.000Z"),
   method: "card",
 }
 

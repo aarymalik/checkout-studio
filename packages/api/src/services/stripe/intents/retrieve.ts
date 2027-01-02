@@ -1,4 +1,4 @@
-import { stripeCall, type StripeOutcome } from "../client"
+import { stripeCall, stripeSeconds, type StripeOutcome } from "../client"
 
 /**
  * Reading back the intent a customer paid against.
@@ -42,6 +42,7 @@ interface IntentResponse {
   currency?: unknown
   metadata?: unknown
   payment_method?: unknown
+  created?: unknown
 }
 
 export interface RetrievedIntent {
@@ -60,6 +61,14 @@ export interface RetrievedIntent {
   currency: string
   /** `pageId`, `revisionId` and `quoteId`, when the intent carries them. */
   metadata: Readonly<Record<string, string>>
+  /**
+   * When Stripe created the intent, or null when it did not say.
+   *
+   * The start of `payment_duration_ms`. Already in the response this call
+   * makes, so the measurement costs nothing — no column of ours, and no
+   * second round trip on the path that turns a payment into an order.
+   */
+  createdAt: Date | null
   /**
    * How they paid: `card`, `apple_pay`, `link`, and the rest.
    *
@@ -173,6 +182,7 @@ export async function retrieveIntent(
       amountReceived,
       currency,
       metadata: metadata(result.value.metadata),
+      createdAt: stripeSeconds(result.value.created),
       method: methodOf(result.value.payment_method),
     },
   }
